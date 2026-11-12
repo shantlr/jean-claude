@@ -147,6 +147,7 @@ import { StepService } from './step-service';
 import { stripPromptImagePlaceholders } from '@shared/prompt-image-placeholders';
 import { TaskStepRepository } from '../database/repositories/task-steps';
 import { validateProjectFeatureMapDraft } from './project-feature-map-generation-service';
+import { CoalescedEntryUpdates } from './coalesced-entry-updates';
 
 /** In-memory store for queued prompt parts, keyed by QueuedPrompt.id.
  *  Keeps full PromptPart[] (with image base64) out of the QueuedPrompt.content
@@ -2147,6 +2148,15 @@ class AgentService {
     let jcMcpRegistrationId: string | null = null;
     let runHandle: AgentRunHandle | null = null;
     let resourceMonitorOwner: symbol | undefined;
+    const commandOutputWrites = new CoalescedEntryUpdates({
+      delayMs: 250,
+      persist: async (entry) => {
+        await AgentMessageRepository.updateEntry({ taskId, entry });
+      },
+      onError: (error) => {
+        dbg.agent('Failed to update streaming command output: %O', error);
+      },
+    });
     try {
       let mcpServers: AgentBackendConfig['mcpServers'];
       const questionBridge = await this.jcMcpBridgeService.registerStep({
@@ -2286,9 +2296,21 @@ class AgentService {
           break;
         }
 
-        await this.processEvent(stepId, session, event, runHandle);
+        // The terminal status can trigger a history reload immediately. Save
+        // the last streamed command snapshot before publishing that status.
+        if (event.type === 'complete' || event.type === 'error') {
+          await commandOutputWrites.flush();
+        }
+        await this.processEvent(
+          stepId,
+          session,
+          event,
+          runHandle,
+          commandOutputWrites,
+        );
       }
     } finally {
+      await commandOutputWrites.drain();
       // An interrupted turn still changed files, and no `result` event will
       // arrive to report them. Emits nothing when the turn ended normally,
       // because the `result` handler already consumed the diff.
@@ -2610,7 +2632,8 @@ class AgentService {
     stepId: string,
     session: ActiveSession,
     event: AgentEvent,
-    runHandle: AgentRunHandle | null = null,
+    runHandle: AgentRunHandle | null,
+    commandOutputWrites: CoalescedEntryUpdates,
   ): Promise<void> {
     const { taskId } = session;
 
@@ -2678,13 +2701,21 @@ class AgentService {
       }
 
       case 'entry-update': {
-        try {
-          await AgentMessageRepository.updateEntry({
-            taskId,
-            entry: event.entry,
-          });
-        } catch (error) {
-          dbg.agent('Failed to update entry: %O', error);
+        if (
+          session.backendType === 'codex' &&
+          event.entry.type === 'tool-use' &&
+          event.entry.name === 'bash'
+        ) {
+          commandOutputWrites.schedule(event.entry);
+        } else {
+          try {
+            await AgentMessageRepository.updateEntry({
+              taskId,
+              entry: event.entry,
+            });
+          } catch (error) {
+            dbg.agent('Failed to update entry: %O', error);
+          }
         }
         this.emitEvent(taskId, stepId, {
           type: 'entry-update',

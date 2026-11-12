@@ -1,6 +1,20 @@
 # Renderer freeze investigation
 
-The intermittent multi-second renderer freezes are **not yet fully attributed**, but the 2026-11-10 capture settled two of the three signals in the log. Read "Confirmed from the 2026-11-10 capture" below before interpreting a new capture: most lines in an older log are an artifact, not a freeze. The `diagnose-renderer-ipc-freezes` branch adds timing diagnostics so the next occurrence can identify where time was spent. Do not change a query or polling path based only on a slow IPC round trip; correlate the events below first.
+The 2026-11-12 capture identifies one reproducible freeze path: high-volume Codex command output caused repeated full-message SQLite writes on the main process. The older 2026-11-10 freeze has not been proved to share this cause. Read the captures below before interpreting a new log: many hidden-renderer timer lines are artifacts, and a slow IPC round trip alone does not identify the blocker.
+
+## Confirmed from the 2026-11-12 capture
+
+The user confirmed that the 08:30–08:34 UTC window (09:30–09:34 Paris time) matches the perceived freeze. An `oes-v2` Codex step ran `yarn test`; one bash result grew to 1,073,673 characters (about 1.07 MB). `normalizeCommandOutputDelta` emitted the full accumulated result after every output chunk, and `AgentService.processEvent` synchronously called `AgentMessageRepository.updateEntry` on every such update. The log contains 111 slow `agent_messages` updates and 99 main-loop delays in the window, totaling 219 seconds of delay with a maximum of 14.9 seconds. Main-process CPU was generally 94–100% during these delays, while the renderer and other Electron processes were mostly idle. Feed calls waited up to 68 seconds. Mobile-preview calls were delayed too, but did not initiate the write burst.
+
+```text
+Codex yarn test output delta
+  -> full accumulated bash entry
+  -> full JSON rewrite to agent_messages on every chunk
+  -> main-process CPU saturation
+  -> IPC requests wait behind it
+```
+
+The fix coalesces only Codex bash entry persistence by entry ID, writing the latest snapshot after a 250 ms window. UI events still stream immediately. `complete` and `error` events flush pending writes before terminal status; run cleanup drains them on interruption. The full final output remains stored when the write succeeds. A process crash can lose output since the last completed write; an event-loop stall can extend that interval. If a future capture still shows stalls during huge output, inspect per-chunk UI event forwarding and raw-delta processing next rather than assuming SQLite is the only cost.
 
 ## Capture the next occurrence
 
@@ -105,7 +119,7 @@ streaming agent the ceiling is still one reload per `2 s + load duration`, so
 The durable fix is to split the payload: serve the cheap DB read on every
 invalidation and rate-limit only the git/network enrichment.
 
-### Open: the real freeze
+### Open: the 2026-11-10 freeze
 
 At 10:45–10:47 the main and renderer loops stalled **together, with matching
 timestamps and durations** (3331/3316, 18365/18315, 47007/47395 ms) while the

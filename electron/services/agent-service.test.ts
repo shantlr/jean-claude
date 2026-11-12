@@ -1570,6 +1570,41 @@ describe('agentService provider runtime', () => {
     await agentService.stopAll({ reason: 'shutdown' }).catch(() => {});
   });
 
+  it('coalesces Codex bash output writes and saves the final result before completion', async () => {
+    taskStepRepositoryMock.findById.mockResolvedValue({
+      ...defaultStep,
+      agentBackend: 'codex',
+    });
+    const bashEntry = {
+      id: 'command-1',
+      date: '2026-11-12T08:30:00.000Z',
+      type: 'tool-use' as const,
+      toolId: 'command-1',
+      name: 'bash' as const,
+      input: { command: 'yarn test' },
+    };
+    providerState.runStartImplementation = async () => createHandle({
+      events: [
+        { type: 'entry', entry: bashEntry, rawMessageId: 'raw-1' },
+        { type: 'entry-update', entry: { ...bashEntry, result: { content: 'a' } } },
+        { type: 'entry-update', entry: { ...bashEntry, result: { content: 'ab' } } },
+        { type: 'entry-update', entry: { ...bashEntry, result: { content: 'abc' } } },
+        completeEvent(),
+      ],
+    });
+
+    await agentService.start('step-1');
+
+    await waitForAssertion(() => {
+      expect(agentMessageRepositoryMock.updateEntry).toHaveBeenCalledOnce();
+    });
+    expect(agentMessageRepositoryMock.updateEntry).toHaveBeenCalledOnce();
+    expect(agentMessageRepositoryMock.updateEntry).toHaveBeenCalledWith({
+      taskId: 'task-1',
+      entry: { ...bashEntry, result: { content: 'abc' } },
+    });
+  });
+
   it('corrects an unread write when task becomes focused while it is pending', async () => {
     const unreadWrite = createDeferred<typeof defaultTask>();
     let windowDestroyed = false;
