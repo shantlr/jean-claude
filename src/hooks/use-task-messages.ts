@@ -132,6 +132,7 @@ export function useTaskMessages({
   const fetchMessages = useCallback(() => {
     if (!enabled || !stepId) return;
     fetchingRef.current = stepId;
+    useTaskMessagesStore.getState().beginStepLoad(stepId);
     // Guards against stale responses clobbering newer state (refetch/unload,
     // step switch, or an IPC status update that landed while in flight).
     const generation = ++fetchGenerationRef.current;
@@ -171,6 +172,7 @@ export function useTaskMessages({
         setStatus(stepId, 'errored', message, taskId);
       })
       .finally(() => {
+        if (!isStale()) useTaskMessagesStore.getState().endStepLoad(stepId);
         if (fetchingRef.current === stepId) {
           fetchingRef.current = null;
         }

@@ -15,6 +15,7 @@ import type { TaskStatus } from './types';
 export type AgentUIEventPayload =
   | { type: 'entry'; entry: NormalizedEntry }
   | { type: 'entry-update'; entry: NormalizedEntry }
+  | { type: 'command-output-delta'; entryId: string; delta: string; offset: number }
   | {
       type: 'tool-result';
       toolId: string;

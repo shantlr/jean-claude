@@ -60,6 +60,7 @@ function clearsTaskPendingRequest(status: TaskStatus): boolean {
 export function TaskMessageManager() {
   const queryClient = useQueryClient();
   const applyEntryBatch = useTaskMessagesStore((s) => s.applyEntryBatch);
+  const appendCommandOutput = useTaskMessagesStore((s) => s.appendCommandOutput);
   const updateToolResult = useTaskMessagesStore((s) => s.updateToolResult);
   const setStatus = useTaskMessagesStore((s) => s.setStatus);
   const setPermission = useTaskMessagesStore((s) => s.setPermission);
@@ -151,6 +152,10 @@ export function TaskMessageManager() {
             queueEntryUpdate(stepId, event.entry, 'upsert');
             invalidateWorktreeDiffIfNeeded(queryClient, taskId, event.entry);
           }
+          break;
+        case 'command-output-delta':
+          flushPendingEntryUpdates(stepId);
+          appendCommandOutput(stepId, event.entryId, event.delta, event.offset);
           break;
         case 'tool-result':
           flushPendingEntryUpdates(stepId);
@@ -272,6 +277,7 @@ export function TaskMessageManager() {
   }, [
     queryClient,
     applyEntryBatch,
+    appendCommandOutput,
     updateToolResult,
     setStatus,
     setPermission,

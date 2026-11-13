@@ -96,6 +96,7 @@ import * as m094 from './migrations/094_mobile_build_store';
 import * as m095 from './migrations/095_mobile_build_artifact_names';
 import * as m096 from './migrations/096_mobile_build_artifact_repository';
 import * as m097 from './migrations/097_repair_codex_subagent_cards';
+import * as m098 from './migrations/098_command_output_chunks';
 
 const migrations: Record<string, Migration> = {
   '001_initial': m001,
@@ -194,6 +195,7 @@ const migrations: Record<string, Migration> = {
   '095_mobile_build_artifact_names': m095,
   '096_mobile_build_artifact_repository': m096,
   '097_repair_codex_subagent_cards': m097,
+  '098_command_output_chunks': m098,
 };
 
 export const migrationProvider: MigrationProvider = {

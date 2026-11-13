@@ -352,6 +352,7 @@ export interface NormalizedPermissionRequest {
 export type NormalizationEvent =
   | { type: 'entry'; entry: NormalizedEntry }
   | { type: 'entry-update'; entry: NormalizedEntry }
+  | { type: 'command-output-delta'; entryId: string; delta: string }
   | {
       type: 'tool-result';
       toolId: string;

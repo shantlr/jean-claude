@@ -271,6 +271,7 @@ export interface PendingRequest {
 interface TaskMessagesStore {
   /** Keyed by stepId — each step has its own message/state entry */
   steps: Record<string, TaskState>;
+  pendingCommandOutputLoads: Record<string, Array<{ entryId: string; delta: string; offset: number }>>;
   /** Keyed by taskId — lightweight pending request tracking (always populated) */
   pendingRequestsByTaskId: Record<string, PendingRequest>;
   /**
@@ -318,6 +319,8 @@ interface TaskMessagesStore {
     messages: NormalizedEntry[],
     status: StepExecutionStatus,
   ) => void;
+  beginStepLoad: (stepId: string) => void;
+  endStepLoad: (stepId: string) => void;
   applyEntryBatch: (
     updates: Array<{
       stepId: string;
@@ -327,6 +330,7 @@ interface TaskMessagesStore {
   ) => void;
   addEntry: (stepId: string, entry: NormalizedEntry) => void;
   updateEntry: (stepId: string, entry: NormalizedEntry) => void;
+  appendCommandOutput: (stepId: string, entryId: string, delta: string, offset: number) => void;
   updateToolResult: (
     stepId: string,
     toolId: string,
@@ -579,8 +583,28 @@ function shouldKeepExistingEntry({
   return false;
 }
 
+function applyCommandOutputDelta(
+  messages: NormalizedEntry[],
+  { entryId, delta, offset }: { entryId: string; delta: string; offset: number },
+): NormalizedEntry[] {
+  const idx = messages.findIndex((entry) => entry.id === entryId);
+  if (idx === -1) return messages;
+  const entry = messages[idx];
+  if (entry.type !== 'tool-use' || entry.name !== 'bash') return messages;
+  const result = entry.result as { content?: string; isError?: boolean } | undefined;
+  const current = result?.content ?? '';
+  if (current.length >= offset + delta.length || current.length < offset) return messages;
+  const next = [...messages];
+  next[idx] = {
+    ...entry,
+    result: { ...result, content: current + delta.slice(current.length - offset) },
+  };
+  return next;
+}
+
 export const useTaskMessagesStore = create<TaskMessagesStore>((set, get) => ({
   steps: {},
+  pendingCommandOutputLoads: {},
   pendingRequestsByTaskId: {},
   backgroundTasksByStepId: {},
   backgroundTasksVersions: {},
@@ -597,11 +621,15 @@ export const useTaskMessagesStore = create<TaskMessagesStore>((set, get) => ({
 
   loadStep: (stepId, taskId, messages, status) => {
     set((state) => {
+      const pending = state.pendingCommandOutputLoads[stepId] ?? [];
+      const hydrated = pending.reduce(applyCommandOutputDelta, messages);
+      const pendingCommandOutputLoads = { ...state.pendingCommandOutputLoads };
+      delete pendingCommandOutputLoads[stepId];
       const newSteps = {
         ...state.steps,
         [stepId]: {
           taskId,
-          messages,
+          messages: hydrated,
           status,
           error: null,
           pendingPermission: null,
@@ -610,7 +638,22 @@ export const useTaskMessagesStore = create<TaskMessagesStore>((set, get) => ({
           lastAccessedAt: Date.now(),
         },
       };
-      return { steps: evictIfNeeded(newSteps, state.cacheLimit) };
+      return { steps: evictIfNeeded(newSteps, state.cacheLimit), pendingCommandOutputLoads };
+    });
+  },
+
+  beginStepLoad: (stepId) => {
+    set((state) => ({ pendingCommandOutputLoads: {
+      ...state.pendingCommandOutputLoads, [stepId]: [],
+    } }));
+  },
+
+  endStepLoad: (stepId) => {
+    set((state) => {
+      if (!(stepId in state.pendingCommandOutputLoads)) return state;
+      const pendingCommandOutputLoads = { ...state.pendingCommandOutputLoads };
+      delete pendingCommandOutputLoads[stepId];
+      return { pendingCommandOutputLoads };
     });
   },
 
@@ -696,6 +739,26 @@ export const useTaskMessagesStore = create<TaskMessagesStore>((set, get) => ({
         steps: {
           ...state.steps,
           [stepId]: { ...step, messages: updatedMessages },
+        },
+      };
+    });
+  },
+  appendCommandOutput: (stepId, entryId, delta, offset) => {
+    if (delta.length === 0) return;
+    set((state) => {
+      const pending = state.pendingCommandOutputLoads[stepId];
+      const pendingCommandOutputLoads = pending
+        ? { ...state.pendingCommandOutputLoads, [stepId]: [...pending, { entryId, delta, offset }] }
+        : state.pendingCommandOutputLoads;
+      const step = state.steps[stepId];
+      if (!step) return pending ? { pendingCommandOutputLoads } : state;
+      const messages = applyCommandOutputDelta(step.messages, { entryId, delta, offset });
+      if (messages === step.messages) return pending ? { pendingCommandOutputLoads } : state;
+      return {
+        pendingCommandOutputLoads,
+        steps: {
+          ...state.steps,
+          [stepId]: { ...step, messages },
         },
       };
     });

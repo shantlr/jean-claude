@@ -738,6 +738,45 @@ describe('task messages store', () => {
     ]);
   });
 
+  it('appends batched command output without replacing the command entry', () => {
+    const store = useTaskMessagesStore.getState();
+    const command: NormalizedEntry = {
+      id: 'command-1', date: '2026-11-13T00:00:00.000Z',
+      type: 'tool-use', toolId: 'command-1', name: 'bash',
+      input: { command: 'test' },
+    };
+    store.loadStep('step-1', 'task-1', [command], 'running');
+    store.appendCommandOutput('step-1', command.id, 'one', 0);
+    store.appendCommandOutput('step-1', command.id, ' two', 3);
+    expect(useTaskMessagesStore.getState().steps['step-1'].messages[0]).toEqual({
+      ...command, result: { content: 'one two' },
+    });
+  });
+
+  it('reconciles deltas that arrive during a history load', () => {
+    const store = useTaskMessagesStore.getState();
+    const command: NormalizedEntry = {
+      id: 'command-race', date: '2026-11-13T00:00:00.000Z',
+      type: 'tool-use', toolId: 'command-race', name: 'bash',
+      input: { command: 'test' },
+    };
+    store.beginStepLoad('step-race');
+    store.appendCommandOutput('step-race', command.id, 'one', 0);
+    store.loadStep('step-race', 'task-1', [command], 'running');
+    expect(useTaskMessagesStore.getState().steps['step-race'].messages[0]).toMatchObject({
+      result: { content: 'one' },
+    });
+
+    store.beginStepLoad('step-race');
+    store.appendCommandOutput('step-race', command.id, ' two', 3);
+    store.loadStep('step-race', 'task-1', [{
+      ...command, result: { content: 'one two' },
+    }], 'running');
+    expect(useTaskMessagesStore.getState().steps['step-race'].messages[0]).toMatchObject({
+      result: { content: 'one two' },
+    });
+  });
+
   it('initializes a missing step when setting status with task id', () => {
     const store = useTaskMessagesStore.getState();
 

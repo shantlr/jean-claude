@@ -44,6 +44,7 @@ export interface Database {
   projects: ProjectTable;
   tasks: TaskTable;
   agent_messages: AgentMessageTable;
+  agent_command_output_chunks: AgentCommandOutputChunkTable;
   raw_messages: RawMessageTable;
   task_steps: TaskStepTable;
   settings: SettingsTable;
@@ -210,6 +211,12 @@ export interface AgentMessageTable {
   normalizedVersion: number;
   rawMessageId: string | null;
   createdAt: Generated<string>;
+}
+
+export interface AgentCommandOutputChunkTable {
+  entryId: string;
+  sequence: number;
+  content: string;
 }
 
 export interface RawMessageTable {

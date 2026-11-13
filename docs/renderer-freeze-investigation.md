@@ -14,7 +14,7 @@ Codex yarn test output delta
   -> IPC requests wait behind it
 ```
 
-The fix coalesces only Codex bash entry persistence by entry ID, writing the latest snapshot after a 250 ms window. UI events still stream immediately. `complete` and `error` events flush pending writes before terminal status; run cleanup drains them on interruption. The full final output remains stored when the write succeeds. A process crash can lose output since the last completed write; an event-loop stall can extend that interval. If a future capture still shows stalls during huge output, inspect per-chunk UI event forwarding and raw-delta processing next rather than assuming SQLite is the only cost.
+The first fix coalesced Codex bash entry persistence by entry ID. The 2026-11-13 follow-up switched Codex bash output to append-only SQLite chunks and batched delta IPC events at a 1 second interval. Completion and error handling flush pending chunks before terminal status; run cleanup drains them on interruption. History reads assemble chunks with the entry so older inline results and new chunked results share the same API. A process crash can lose output since the last completed batch; an event-loop stall can extend that interval. If a future capture still shows stalls during huge output, inspect raw-delta processing and history hydration next.
 
 ## Capture the next occurrence
 

@@ -914,11 +914,9 @@ describe('normalizeCodexNotification', () => {
       ),
     ).toEqual([
       {
-        type: 'entry-update',
-        entry: expect.objectContaining({
-          id: 'cmd-codex-delta',
-          result: { content: 'one\n', isError: false },
-        }),
+        type: 'command-output-delta',
+        entryId: 'cmd-codex-delta',
+        delta: 'one\n',
       },
     ]);
 
@@ -932,11 +930,9 @@ describe('normalizeCodexNotification', () => {
       ),
     ).toEqual([
       {
-        type: 'entry-update',
-        entry: expect.objectContaining({
-          id: 'cmd-codex-delta',
-          result: { content: 'one\ntwo\n', isError: false },
-        }),
+        type: 'command-output-delta',
+        entryId: 'cmd-codex-delta',
+        delta: 'two\n',
       },
     ]);
 

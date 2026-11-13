@@ -45,6 +45,40 @@ export function formatNormalizedDataForRawId(
   return JSON.stringify(rows.map((row) => JSON.parse(row)));
 }
 
+async function hydrateCommandOutput(entries: NormalizedEntry[]): Promise<NormalizedEntry[]> {
+  const ids = entries
+    .filter((entry) => entry.type === 'tool-use' && entry.name === 'bash')
+    .map((entry) => entry.id);
+  if (ids.length === 0) return entries;
+
+  const chunksById = new Map<string, string[]>();
+  for (let start = 0; start < ids.length; start += 500) {
+    const rows = await db
+      .selectFrom('agent_command_output_chunks')
+      .select(['entryId', 'content'])
+      .where('entryId', 'in', ids.slice(start, start + 500))
+      .orderBy('entryId')
+      .orderBy('sequence')
+      .execute();
+    for (const row of rows) {
+      const chunks = chunksById.get(row.entryId) ?? [];
+      chunks.push(row.content);
+      chunksById.set(row.entryId, chunks);
+    }
+  }
+
+  return entries.map((entry) => {
+    if (entry.type !== 'tool-use' || entry.name !== 'bash') return entry;
+    const chunks = chunksById.get(entry.id);
+    if (!chunks) return entry;
+    const result = entry.result as { content?: string; isError?: boolean } | undefined;
+    return {
+      ...entry,
+      result: { ...result, content: chunks.join('') },
+    };
+  });
+}
+
 export const AgentMessageRepository = {
   /**
    * Find all normalized entries for a task.
@@ -58,9 +92,10 @@ export const AgentMessageRepository = {
       .orderBy('agent_messages.messageIndex', 'asc')
       .execute();
 
-    return rows
+    const entries = rows
       .filter((row) => row.data)
       .map((row) => JSON.parse(row.data) as NormalizedEntry);
+    return hydrateCommandOutput(entries);
   },
 
   /**
@@ -107,9 +142,11 @@ export const AgentMessageRepository = {
     const ordered = bounded === undefined ? rows : rows.reverse();
 
     return {
-      entries: ordered
-        .filter((row) => row.data)
-        .map((row) => JSON.parse(row.data) as NormalizedEntry),
+      entries: await hydrateCommandOutput(
+        ordered
+          .filter((row) => row.data)
+          .map((row) => JSON.parse(row.data) as NormalizedEntry),
+      ),
       truncated: bounded !== undefined && rows.length === bounded,
     };
   },
@@ -232,6 +269,86 @@ export const AgentMessageRepository = {
     return Number(result.numUpdatedRows);
   },
 
+  /** Append one buffered output batch without rewriting the growing message. */
+  appendCommandOutput: async ({
+    entryId,
+    content,
+  }: {
+    entryId: string;
+    content: string;
+  }): Promise<void> => {
+    if (content.length === 0) return;
+    await db.transaction().execute(async (trx) => {
+      const row = await trx
+        .selectFrom('agent_command_output_chunks')
+        .select((eb) => eb.fn.max<number>('sequence').as('latest'))
+        .where('entryId', '=', entryId)
+        .executeTakeFirst();
+      await trx
+        .insertInto('agent_command_output_chunks')
+        .values({
+          entryId,
+          sequence: Number(row?.latest ?? -1) + 1,
+          content,
+        })
+        .execute();
+    });
+  },
+
+  /** Reconcile Codex's final result, then keep the message row small. */
+  finalizeCommandOutput: async ({
+    taskId,
+    entry,
+  }: {
+    taskId: string;
+    entry: NormalizedEntry;
+  }): Promise<NormalizedEntry> => {
+    if (entry.type !== 'tool-use' || entry.name !== 'bash') {
+      throw new Error('Expected a bash entry');
+    }
+    const result = entry.result as { content?: string; isError?: boolean } | undefined;
+    return db.transaction().execute(async (trx) => {
+      const rows = await trx
+        .selectFrom('agent_command_output_chunks')
+        .select(['content'])
+        .where('entryId', '=', entry.id)
+        .orderBy('sequence')
+        .execute();
+      let saved = rows.map((row) => row.content).join('');
+      const finalContent = result?.content ?? '';
+      if (finalContent.length > saved.length && finalContent.startsWith(saved)) {
+        const suffix = finalContent.slice(saved.length);
+        await trx
+          .insertInto('agent_command_output_chunks')
+          .values({ entryId: entry.id, sequence: rows.length, content: suffix })
+          .execute();
+        saved = finalContent;
+      } else if (finalContent.length > 0 && finalContent !== saved) {
+        await trx
+          .deleteFrom('agent_command_output_chunks')
+          .where('entryId', '=', entry.id)
+          .execute();
+        await trx
+          .insertInto('agent_command_output_chunks')
+          .values({ entryId: entry.id, sequence: 0, content: finalContent })
+          .execute();
+        saved = finalContent;
+      }
+
+      const compact = {
+        ...entry,
+        result: { ...result, content: '' },
+      };
+      await trx
+        .updateTable('agent_messages')
+        .set({ data: JSON.stringify(compact), type: entry.type, toolId: entry.toolId })
+        .where('id', '=', entry.id)
+        .where('taskId', '=', taskId)
+        .executeTakeFirst();
+      return { ...entry, result: { ...result, content: saved } };
+    });
+  },
+
   /**
    * Patch a tool-use entry's result by matching its toolId column.
    * Used when the tool result arrives as a separate event.
@@ -349,6 +466,14 @@ export const AgentMessageRepository = {
         ? normalizedQuery.where('agent_messages.stepId', '=', stepId)
         : normalizedQuery
     ).execute();
+    const hydrated = await hydrateCommandOutput(
+      normalizedRows
+        .filter((row) => row.data)
+        .map((row) => JSON.parse(row.data) as NormalizedEntry),
+    );
+    const hydratedDataById = new Map(
+      hydrated.map((entry) => [entry.id, JSON.stringify(entry)]),
+    );
 
     // Index normalized messages by rawMessageId for O(1) lookups. One raw SDK
     // event can normalize into multiple timeline entries.
@@ -359,17 +484,20 @@ export const AgentMessageRepository = {
     }[] = [];
 
     for (const row of normalizedRows) {
+      const normalizedData = row.data
+        ? (hydratedDataById.get((JSON.parse(row.data) as NormalizedEntry).id) ?? row.data)
+        : null;
       if (row.rawMessageId) {
-        if (row.data) {
+        if (normalizedData) {
           const entries = normalizedByRawId.get(row.rawMessageId) ?? [];
-          entries.push(row.data);
+          entries.push(normalizedData);
           normalizedByRawId.set(row.rawMessageId, entries);
         }
-      } else if (row.data) {
+      } else if (normalizedData) {
         // Synthetic message (no raw counterpart)
         syntheticNormalized.push({
           messageIndex: row.messageIndex,
-          normalizedData: row.data,
+          normalizedData,
         });
       }
     }
@@ -467,6 +595,7 @@ export const AgentMessageRepository = {
 
     // Map toolId -> entry index for tool-result patching
     const toolIdToEntryIndex = new Map<string, number>();
+    const codexCommandDeltas = new Map<string, string[]>();
 
     // Determine which format(s) are present
     const formats = new Set(rawRows.map((r) => r.rawFormat));
@@ -643,6 +772,11 @@ export const AgentMessageRepository = {
         );
 
         for (const event of events) {
+          if (event.type === 'command-output-delta') {
+            const chunks = codexCommandDeltas.get(event.entryId) ?? [];
+            chunks.push(event.delta);
+            codexCommandDeltas.set(event.entryId, chunks);
+          }
           if (event.type === 'entry') {
             const idx = entries.length;
             entries.push({
@@ -733,33 +867,50 @@ export const AgentMessageRepository = {
 
     entries.sort((a, b) => a.originalIndex - b.originalIndex);
 
-    // Delete and re-insert
-    await db
-      .deleteFrom('agent_messages')
-      .where('taskId', '=', taskId)
-      .execute();
+    // Rebuild atomically so a failed replay cannot erase saved history.
+    await db.transaction().execute(async (trx) => {
+      await trx.deleteFrom('agent_messages').where('taskId', '=', taskId).execute();
 
-    for (let i = 0; i < entries.length; i++) {
-      const { entry, rawMessageId, stepId } = entries[i];
-      await db
-        .insertInto('agent_messages')
-        .values({
-          id: entry.id,
-          taskId,
-          stepId: stepId ?? null,
-          messageIndex: i,
-          type: entry.type,
-          toolId: entry.type === 'tool-use' ? entry.toolId : null,
-          parentToolId: entry.parentToolId ?? null,
-          data: JSON.stringify(entry),
-          model: entry.model ?? null,
-          isSynthetic: entry.isSynthetic ? 1 : null,
-          date: entry.date,
-          normalizedVersion: CURRENT_NORMALIZATION_VERSION,
-          rawMessageId,
-        })
-        .execute();
-    }
+      for (let i = 0; i < entries.length; i++) {
+        const { entry, rawMessageId, stepId } = entries[i];
+        const deltas = codexCommandDeltas.get(entry.id);
+        const isStreamedBash = entry.type === 'tool-use' && entry.name === 'bash' && deltas;
+        const result = isStreamedBash
+          ? entry.result as { content?: string; isError?: boolean } | undefined
+          : undefined;
+        const output = isStreamedBash
+          ? result?.content || deltas.join('')
+          : '';
+        const savedEntry: NormalizedEntry = isStreamedBash
+          ? { ...entry, result: { ...result, content: '' } }
+          : entry;
+        await trx
+          .insertInto('agent_messages')
+          .values({
+            id: entry.id,
+            taskId,
+            stepId: stepId ?? null,
+            messageIndex: i,
+            type: entry.type,
+            toolId: entry.type === 'tool-use' ? entry.toolId : null,
+            parentToolId: entry.parentToolId ?? null,
+            data: JSON.stringify(savedEntry),
+            model: entry.model ?? null,
+            isSynthetic: entry.isSynthetic ? 1 : null,
+            date: entry.date,
+            normalizedVersion: CURRENT_NORMALIZATION_VERSION,
+            rawMessageId,
+          })
+          .execute();
+        if (output) {
+          await trx.insertInto('agent_command_output_chunks').values({
+            entryId: entry.id,
+            sequence: 0,
+            content: output,
+          }).execute();
+        }
+      }
+    });
 
     return entries.length;
   },

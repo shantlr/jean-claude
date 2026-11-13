@@ -228,6 +228,8 @@ const {
     agentMessageRepositoryMock: {
       getMessageCountByStepId: vi.fn(),
       create: vi.fn(),
+      appendCommandOutput: vi.fn(),
+      finalizeCommandOutput: vi.fn(),
       updateEntry: vi.fn(),
       updateToolResult: vi.fn(),
       findByStepId: vi.fn(),
@@ -710,6 +712,10 @@ function setDefaultMocks(): void {
   agentMessageRepositoryMock.getMessageCountByStepId.mockResolvedValue(0);
   rawMessageRepositoryMock.getNextMessageIndexByStepId.mockResolvedValue(0);
   agentMessageRepositoryMock.create.mockResolvedValue({ id: 'message-1' });
+  agentMessageRepositoryMock.appendCommandOutput.mockResolvedValue(undefined);
+  agentMessageRepositoryMock.finalizeCommandOutput.mockImplementation(
+    async ({ entry }) => entry,
+  );
   agentMessageRepositoryMock.updateEntry.mockResolvedValue(undefined);
   agentMessageRepositoryMock.updateToolResult.mockResolvedValue(undefined);
   agentMessageRepositoryMock.findByStepId.mockResolvedValue([]);
@@ -1570,7 +1576,7 @@ describe('agentService provider runtime', () => {
     await agentService.stopAll({ reason: 'shutdown' }).catch(() => {});
   });
 
-  it('coalesces Codex bash output writes and saves the final result before completion', async () => {
+  it('batches Codex bash deltas and finalizes output before completion', async () => {
     taskStepRepositoryMock.findById.mockResolvedValue({
       ...defaultStep,
       agentBackend: 'codex',
@@ -1586,8 +1592,8 @@ describe('agentService provider runtime', () => {
     providerState.runStartImplementation = async () => createHandle({
       events: [
         { type: 'entry', entry: bashEntry, rawMessageId: 'raw-1' },
-        { type: 'entry-update', entry: { ...bashEntry, result: { content: 'a' } } },
-        { type: 'entry-update', entry: { ...bashEntry, result: { content: 'ab' } } },
+        { type: 'command-output-delta', entryId: 'command-1', delta: 'a' },
+        { type: 'command-output-delta', entryId: 'command-1', delta: 'b' },
         { type: 'entry-update', entry: { ...bashEntry, result: { content: 'abc' } } },
         completeEvent(),
       ],
@@ -1596,10 +1602,12 @@ describe('agentService provider runtime', () => {
     await agentService.start('step-1');
 
     await waitForAssertion(() => {
-      expect(agentMessageRepositoryMock.updateEntry).toHaveBeenCalledOnce();
+      expect(agentMessageRepositoryMock.finalizeCommandOutput).toHaveBeenCalledOnce();
     });
-    expect(agentMessageRepositoryMock.updateEntry).toHaveBeenCalledOnce();
-    expect(agentMessageRepositoryMock.updateEntry).toHaveBeenCalledWith({
+    expect(agentMessageRepositoryMock.appendCommandOutput).toHaveBeenCalledWith({
+      entryId: 'command-1', content: 'ab',
+    });
+    expect(agentMessageRepositoryMock.finalizeCommandOutput).toHaveBeenCalledWith({
       taskId: 'task-1',
       entry: { ...bashEntry, result: { content: 'abc' } },
     });

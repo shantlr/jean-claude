@@ -36,6 +36,7 @@ export type CodexNormalizationContext = {
   interactionMode?: InteractionMode;
   emittedSessionIds: Set<string>;
   itemEntries: Map<string, NormalizedEntry>;
+  commandOutputChunks: Map<string, string[]>;
   itemText: Map<string, string>;
   model?: string;
   subagentToolIdsByThreadId: Map<string, string>;
@@ -244,6 +245,7 @@ export function createCodexNormalizationContext({
     interactionMode,
     emittedSessionIds: new Set(),
     itemEntries: new Map(),
+    commandOutputChunks: new Map(),
     itemText: new Map(),
     subagentToolIdsByThreadId: new Map(),
   };
@@ -288,17 +290,10 @@ function normalizeCommandOutputDelta(
     return [];
   }
 
-  const previousContent = bashResultContent(existingEntry.result);
-  const entry: ToolUseEntry = {
-    ...existingEntry,
-    result: {
-      content: previousContent + delta,
-      isError: isErrorResult(existingEntry.result),
-    },
-  };
-
-  ctx.itemEntries.set(itemId, entry);
-  return [{ type: 'entry-update', entry }];
+  const chunks = ctx.commandOutputChunks.get(itemId) ?? [];
+  chunks.push(delta);
+  ctx.commandOutputChunks.set(itemId, chunks);
+  return [{ type: 'command-output-delta', entryId: existingEntry.id, delta }];
 }
 
 function normalizeThreadStatusChanged(
@@ -515,6 +510,21 @@ function normalizeItemCompleted(
   if (existingEntry?.type === 'tool-use') {
     const entry = addToolResult(existingEntry, item);
     if (entry === undefined) return [];
+
+    if (entry.name === 'bash') {
+      const chunks = ctx.commandOutputChunks.get(itemId);
+      if (chunks !== undefined) {
+        ctx.commandOutputChunks.delete(itemId);
+        const streamed = chunks.join('');
+        const result = entry.result;
+        if (result && typeof result === 'object' && 'content' in result) {
+          const content = result.content;
+          if (typeof content === 'string' && content.length === 0) {
+            entry.result = { ...result, content: streamed };
+          }
+        }
+      }
+    }
 
     ctx.itemEntries.set(itemId, entry);
     return [{ type: 'entry-update', entry }];
@@ -1306,13 +1316,6 @@ function bashResultContent(result: unknown): string {
 
   const content = str(resultRecord.content);
   return content ?? '';
-}
-
-function isErrorResult(result: unknown): boolean {
-  const resultRecord = record(result);
-  return resultRecord === undefined
-    ? false
-    : isErrorValue(resultRecord.isError);
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {

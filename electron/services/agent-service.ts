@@ -147,7 +147,7 @@ import { StepService } from './step-service';
 import { stripPromptImagePlaceholders } from '@shared/prompt-image-placeholders';
 import { TaskStepRepository } from '../database/repositories/task-steps';
 import { validateProjectFeatureMapDraft } from './project-feature-map-generation-service';
-import { CoalescedEntryUpdates } from './coalesced-entry-updates';
+import { CoalescedCommandOutput } from './coalesced-command-output';
 
 /** In-memory store for queued prompt parts, keyed by QueuedPrompt.id.
  *  Keeps full PromptPart[] (with image base64) out of the QueuedPrompt.content
@@ -2148,13 +2148,19 @@ class AgentService {
     let jcMcpRegistrationId: string | null = null;
     let runHandle: AgentRunHandle | null = null;
     let resourceMonitorOwner: symbol | undefined;
-    const commandOutputWrites = new CoalescedEntryUpdates({
-      delayMs: 250,
-      persist: async (entry) => {
-        await AgentMessageRepository.updateEntry({ taskId, entry });
+    const committedCommandOutputLengths = new Map<string, number>();
+    const commandOutputBatches = new CoalescedCommandOutput({
+      delayMs: 1000,
+      onBatch: async (entryId, content) => {
+        await AgentMessageRepository.appendCommandOutput({ entryId, content });
+        const offset = committedCommandOutputLengths.get(entryId) ?? 0;
+        committedCommandOutputLengths.set(entryId, offset + content.length);
+        this.emitEvent(taskId, stepId, {
+          type: 'command-output-delta', entryId, delta: content, offset,
+        });
       },
       onError: (error) => {
-        dbg.agent('Failed to update streaming command output: %O', error);
+        dbg.agent('Failed to append streaming command output: %O', error);
       },
     });
     try {
@@ -2299,18 +2305,22 @@ class AgentService {
         // The terminal status can trigger a history reload immediately. Save
         // the last streamed command snapshot before publishing that status.
         if (event.type === 'complete' || event.type === 'error') {
-          await commandOutputWrites.flush();
+          await commandOutputBatches.flush();
         }
         await this.processEvent(
           stepId,
           session,
           event,
           runHandle,
-          commandOutputWrites,
+          commandOutputBatches,
         );
       }
     } finally {
-      await commandOutputWrites.drain();
+      try {
+        await commandOutputBatches.drain();
+      } catch (error) {
+        dbg.agent('Command output remained unsaved after retry: %O', error);
+      }
       // An interrupted turn still changed files, and no `result` event will
       // arrive to report them. Emits nothing when the turn ended normally,
       // because the `result` handler already consumed the diff.
@@ -2633,7 +2643,7 @@ class AgentService {
     session: ActiveSession,
     event: AgentEvent,
     runHandle: AgentRunHandle | null,
-    commandOutputWrites: CoalescedEntryUpdates,
+    commandOutputBatches: CoalescedCommandOutput,
   ): Promise<void> {
     const { taskId } = session;
 
@@ -2644,6 +2654,7 @@ class AgentService {
     if (
       event.type === 'entry' ||
       event.type === 'entry-update' ||
+      event.type === 'command-output-delta' ||
       event.type === 'tool-result' ||
       event.type === 'permission-request' ||
       event.type === 'question'
@@ -2706,7 +2717,33 @@ class AgentService {
           event.entry.type === 'tool-use' &&
           event.entry.name === 'bash'
         ) {
-          commandOutputWrites.schedule(event.entry);
+          await commandOutputBatches.flush();
+          try {
+            const entry = await AgentMessageRepository.finalizeCommandOutput({
+              taskId,
+              entry: event.entry,
+            });
+            if (entry.type === 'tool-use' && (entry.result as { content?: string } | undefined)?.content) {
+              commandOutputBatches.discard(event.entry.id);
+            }
+            this.emitEvent(taskId, stepId, { type: 'entry-update', entry });
+          } catch (error) {
+            dbg.agent('Failed to finalize command output, retrying: %O', error);
+            try {
+              const entry = await AgentMessageRepository.finalizeCommandOutput({
+                taskId,
+                entry: event.entry,
+              });
+              if (entry.type === 'tool-use' && (entry.result as { content?: string } | undefined)?.content) {
+                commandOutputBatches.discard(event.entry.id);
+              }
+              this.emitEvent(taskId, stepId, { type: 'entry-update', entry });
+            } catch (retryError) {
+              dbg.agent('Failed to finalize command output after retry: %O', retryError);
+              this.emitEvent(taskId, stepId, { type: 'entry-update', entry: event.entry });
+            }
+          }
+          break;
         } else {
           try {
             await AgentMessageRepository.updateEntry({
@@ -2721,6 +2758,11 @@ class AgentService {
           type: 'entry-update',
           entry: event.entry,
         });
+        break;
+      }
+
+      case 'command-output-delta': {
+        commandOutputBatches.schedule(event.entryId, event.delta);
         break;
       }
 
