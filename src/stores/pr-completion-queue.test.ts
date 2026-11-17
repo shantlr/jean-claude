@@ -7,7 +7,7 @@ const baseEntry = {
   prTitle: 'Some PR',
   targetBranch: 'main',
   completionOptions: {
-    mergeStrategy: 'squash',
+    mergeStrategy: 'squash' as const,
     deleteSourceBranch: true,
     transitionWorkItems: false,
   },

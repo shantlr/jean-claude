@@ -23,6 +23,15 @@ export interface AzureDevOpsPolicyEvaluation {
       buildDefinitionId?: number;
       displayName?: string;
       minimumApproverCount?: number;
+      // "Limit merge types" policy flags. Declared explicitly because the
+      // index signature below types them as `unknown`, which still allows a
+      // truthiness test — so a typo'd key would silently read as "not
+      // allowed", collapse the allow-list to empty, and make
+      // `getAllowedMergeStrategies` fail open to all four strategies.
+      allowNoFastForward?: boolean;
+      allowSquash?: boolean;
+      allowRebase?: boolean;
+      allowRebaseMerge?: boolean;
       [key: string]: unknown;
     };
   };
@@ -73,7 +82,14 @@ export interface AzureDevOpsPullRequestDetails extends AzureDevOpsPullRequest {
     id: string;
   };
   completionOptions?: {
-    mergeStrategy: 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge';
+    // Optional on purpose: Azure returns `completionOptions` as soon as *any*
+    // option is set (delete source branch, commit message, work-item
+    // transition), with `mergeStrategy` absent until a strategy is actually
+    // chosen. Defaulting it here used to bake `noFastForward` into PRs in
+    // squash-only repos, so arming auto-complete failed with Azure's
+    // "Merge strategy is not alowed by policy" (its typo, kept verbatim so
+    // searching the error lands here).
+    mergeStrategy?: 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge';
     deleteSourceBranch: boolean;
     transitionWorkItems: boolean;
     mergeCommitMessage?: string;

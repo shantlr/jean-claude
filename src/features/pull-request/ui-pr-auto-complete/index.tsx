@@ -13,6 +13,7 @@ import {
   getAllowedMergeStrategies,
   MERGE_STRATEGY_LABELS,
   type PullRequestRepoInfo,
+  resolveMergeStrategy,
   useCurrentAzureUser,
   useInvalidatePullRequestDetails,
   usePullRequestPolicyEvaluations,
@@ -163,10 +164,11 @@ export function PrAutoComplete({
   const pendingCiCount = pendingCi.length;
 
   // Form state for the popover
-  const [mergeStrategy, setMergeStrategy] = useState<MergeStrategy>(
-    pr.completionOptions?.mergeStrategy ??
-      allowedStrategies[0] ??
-      'noFastForward',
+  const [mergeStrategy, setMergeStrategy] = useState<MergeStrategy>(() =>
+    resolveMergeStrategy({
+      preferred: pr.completionOptions?.mergeStrategy,
+      allowed: allowedStrategies,
+    }),
   );
   const [deleteSourceBranch, setDeleteSourceBranch] = useState(
     pr.completionOptions?.deleteSourceBranch ?? true,
@@ -187,9 +189,10 @@ export function PrAutoComplete({
 
   const resetForm = useCallback(() => {
     setMergeStrategy(
-      pr.completionOptions?.mergeStrategy ??
-        allowedStrategies[0] ??
-        'noFastForward',
+      resolveMergeStrategy({
+        preferred: pr.completionOptions?.mergeStrategy,
+        allowed: allowedStrategies,
+      }),
     );
     setDeleteSourceBranch(pr.completionOptions?.deleteSourceBranch ?? true);
     setTransitionWorkItems(pr.completionOptions?.transitionWorkItems ?? false);
@@ -235,10 +238,10 @@ export function PrAutoComplete({
         repoInfo,
         autoCompleteSetById: currentIdentityId,
         completionOptions: {
-          mergeStrategy:
-            pr.completionOptions?.mergeStrategy ??
-            allowedStrategies[0] ??
-            'noFastForward',
+          mergeStrategy: resolveMergeStrategy({
+            preferred: pr.completionOptions?.mergeStrategy,
+            allowed: allowedStrategies,
+          }),
           deleteSourceBranch: pr.completionOptions?.deleteSourceBranch ?? true,
           transitionWorkItems:
             pr.completionOptions?.transitionWorkItems ?? false,
@@ -444,7 +447,7 @@ export function PrAutoComplete({
       <div className={activeClassName}>
         <GitMerge className="h-3.5 w-3.5" />
         <span>Auto-complete</span>
-        {pr.completionOptions && (
+        {pr.completionOptions?.mergeStrategy && (
           <span className={activeMutedClassName}>
             ({MERGE_STRATEGY_LABELS[pr.completionOptions.mergeStrategy]})
           </span>

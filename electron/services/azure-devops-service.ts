@@ -3156,12 +3156,14 @@ function mapPullRequestResponse(
       : undefined,
     completionOptions: pr.completionOptions
       ? {
-          mergeStrategy: (pr.completionOptions.mergeStrategy ??
-            'noFastForward') as
+          // Left undefined when Azure does not report one — see the note on
+          // `completionOptions.mergeStrategy` in shared/azure-devops-types.ts.
+          mergeStrategy: pr.completionOptions.mergeStrategy as
             | 'noFastForward'
             | 'squash'
             | 'rebase'
-            | 'rebaseMerge',
+            | 'rebaseMerge'
+            | undefined,
           deleteSourceBranch: pr.completionOptions.deleteSourceBranch ?? false,
           transitionWorkItems:
             pr.completionOptions.transitionWorkItems ?? false,
@@ -3878,6 +3880,22 @@ export async function getPullRequestPolicyEvaluations(params: {
   } = await response.json();
 
   const enabledEvals = data.value.filter((e) => e.configuration.isEnabled);
+
+  // Auto-complete clamps the merge strategy to the "Limit merge types" policy,
+  // which it can only do if that policy actually comes back as an *evaluation*
+  // here (rather than only via the policy/configurations API). When it is
+  // missing the clamp silently falls open to all four strategies, so log what
+  // arrived — this is the one assumption the test suite cannot verify.
+  const MERGE_TYPE_POLICY_TYPE_ID = 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab';
+  const mergeTypeEval = enabledEvals.find(
+    (e) => e.configuration.type.id === MERGE_TYPE_POLICY_TYPE_ID,
+  );
+  dbg.azure('policy-evaluations:merge-type-policy', {
+    pullRequestId: params.pullRequestId,
+    found: !!mergeTypeEval,
+    settings: mergeTypeEval?.configuration.settings,
+    policyTypeIds: enabledEvals.map((e) => e.configuration.type.id),
+  });
 
   // Resolve build definition names for policies that have a buildDefinitionId
   // but no displayName set

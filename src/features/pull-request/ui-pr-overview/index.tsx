@@ -23,6 +23,7 @@ import {
 } from '@/features/common/ui-file-diff';
 import {
   getAllowedMergeStrategies,
+  resolveMergeStrategy,
   useCurrentAzureUser,
   useLinkWorkItemToPr,
   usePullRequestFileContent,
@@ -298,10 +299,10 @@ export function PrOverview({
         enabled: true,
         autoCompleteSetById: pr.autoCompleteSetBy.id,
         completionOptions: {
-          mergeStrategy:
-            pr.completionOptions?.mergeStrategy ??
-            getAllowedMergeStrategies(evaluations)[0] ??
-            'noFastForward',
+          mergeStrategy: resolveMergeStrategy({
+            preferred: pr.completionOptions?.mergeStrategy,
+            allowed: getAllowedMergeStrategies(evaluations),
+          }),
           deleteSourceBranch: pr.completionOptions?.deleteSourceBranch ?? true,
           transitionWorkItems:
             pr.completionOptions?.transitionWorkItems ?? false,

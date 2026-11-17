@@ -1548,6 +1548,26 @@ export function getAllowedMergeStrategies(
   return allowed.length > 0 ? allowed : ALL_MERGE_STRATEGIES;
 }
 
+/**
+ * Picks the strategy to PATCH when arming auto-complete.
+ *
+ * The strategy the PR already carries wins, but ONLY if the repo's "Limit merge
+ * types" policy still allows it. Azure rejects the whole PATCH with
+ * "Merge strategy is not alowed by policy" otherwise, which is what happened
+ * whenever a PR reported a strategy (or had one defaulted in) that the policy
+ * forbids — typically `noFastForward` in a squash-only repo.
+ */
+export function resolveMergeStrategy({
+  preferred,
+  allowed,
+}: {
+  preferred?: MergeStrategy;
+  allowed: MergeStrategy[];
+}): MergeStrategy {
+  if (preferred && allowed.includes(preferred)) return preferred;
+  return allowed[0] ?? 'noFastForward';
+}
+
 export const MERGE_STRATEGY_LABELS: Record<MergeStrategy, string> = {
   noFastForward: 'Merge (no fast-forward)',
   squash: 'Squash commit',

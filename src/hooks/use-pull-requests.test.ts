@@ -8,9 +8,11 @@ import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 
 import { cache$, resetCache } from '@/cache/cache-store';
-import { api } from '@/lib/api';
+import { api, type AzureDevOpsPolicyEvaluation } from '@/lib/api';
 
 import {
+  getAllowedMergeStrategies,
+  resolveMergeStrategy,
   useAddPullRequestComment,
   useAddPullRequestFileComment,
   useAddThreadReply,
@@ -397,5 +399,120 @@ describe('pull request comment capture metadata', () => {
       threadId: 8,
       content: 'Reply',
     });
+  });
+});
+
+describe('resolveMergeStrategy', () => {
+  it('keeps the PR strategy when policy allows it', () => {
+    expect(
+      resolveMergeStrategy({ preferred: 'squash', allowed: ['squash', 'rebase'] }),
+    ).toBe('squash');
+  });
+
+  it('falls back to an allowed strategy when the policy forbids the PR one', () => {
+    // Azure returns `completionOptions` without a `mergeStrategy` whenever only
+    // other options are set, and used to be read as `noFastForward`. Arming
+    // that in a squash-only repo made the PATCH fail with "Merge strategy is
+    // not alowed by policy".
+    expect(
+      resolveMergeStrategy({ preferred: 'noFastForward', allowed: ['squash'] }),
+    ).toBe('squash');
+  });
+
+  it('falls back when the PR carries no strategy at all', () => {
+    expect(resolveMergeStrategy({ preferred: undefined, allowed: ['rebase'] })).toBe(
+      'rebase',
+    );
+  });
+
+  it('defaults to noFastForward when no strategy is allowed', () => {
+    expect(resolveMergeStrategy({ preferred: undefined, allowed: [] })).toBe(
+      'noFastForward',
+    );
+  });
+});
+
+// The whole fix depends on this helper actually FINDING the "Limit merge types"
+// policy in the evaluations payload and reading its flags. Both the policy type
+// GUID and the four `allow*` keys reach it through an index signature, so a
+// wrong GUID or a renamed key would not be a type error — it would silently
+// fail open to all four strategies and re-introduce the original bug. These
+// tests pin the GUID and the key names.
+describe('getAllowedMergeStrategies', () => {
+  const mergeTypePolicy = (
+    settings: Record<string, unknown>,
+  ): AzureDevOpsPolicyEvaluation => ({
+    evaluationId: 'eval-1',
+    status: 'approved',
+    isBlocking: true,
+    configuration: {
+      id: 1,
+      isEnabled: true,
+      isBlocking: true,
+      // "Limit merge types" policy type id.
+      type: {
+        id: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab',
+        displayName: 'Require a merge strategy',
+      },
+      settings,
+    },
+  });
+
+  it('narrows to the single strategy a squash-only repo allows', () => {
+    expect(
+      getAllowedMergeStrategies([mergeTypePolicy({ allowSquash: true })]),
+    ).toEqual(['squash']);
+  });
+
+  it('reads every allow flag, in menu order', () => {
+    expect(
+      getAllowedMergeStrategies([
+        mergeTypePolicy({
+          allowNoFastForward: true,
+          allowSquash: true,
+          allowRebase: true,
+          allowRebaseMerge: true,
+        }),
+      ]),
+    ).toEqual(['noFastForward', 'squash', 'rebase', 'rebaseMerge']);
+  });
+
+  it('ignores unrelated policies when looking for the merge-type one', () => {
+    const buildPolicy: AzureDevOpsPolicyEvaluation = {
+      evaluationId: 'eval-2',
+      status: 'approved',
+      isBlocking: true,
+      configuration: {
+        id: 2,
+        isEnabled: true,
+        isBlocking: true,
+        type: { id: 'some-build-policy-id', displayName: 'Build' },
+        settings: { buildDefinitionId: 42 },
+      },
+    };
+    expect(
+      getAllowedMergeStrategies([
+        buildPolicy,
+        mergeTypePolicy({ allowRebase: true }),
+      ]),
+    ).toEqual(['rebase']);
+  });
+
+  it('fails open to every strategy when no merge-type policy is present', () => {
+    expect(getAllowedMergeStrategies([])).toEqual([
+      'noFastForward',
+      'squash',
+      'rebase',
+      'rebaseMerge',
+    ]);
+  });
+
+  it('fails open when the policy exists but allows nothing', () => {
+    expect(getAllowedMergeStrategies([mergeTypePolicy({})])).toEqual([
+      'noFastForward',
+      'squash',
+      'rebase',
+      'rebaseMerge',
+    ]);
   });
 });

@@ -13,7 +13,10 @@ import { create } from 'zustand';
 import { nanoid } from 'nanoid';
 import { useMemo } from 'react';
 
-import type { PullRequestRepoInfo } from '@/hooks/use-pull-requests';
+import type {
+  MergeStrategy,
+  PullRequestRepoInfo,
+} from '@/hooks/use-pull-requests';
 
 /**
  * `waiting`   — enqueued, nothing sent to Azure yet.
@@ -23,7 +26,7 @@ import type { PullRequestRepoInfo } from '@/hooks/use-pull-requests';
 export type PrCompletionQueueEntryStatus = 'waiting' | 'arming' | 'armed';
 
 export type PrCompletionQueueCompletionOptions = {
-  mergeStrategy: string;
+  mergeStrategy: MergeStrategy;
   deleteSourceBranch: boolean;
   transitionWorkItems: boolean;
   mergeCommitMessage?: string;

@@ -86,7 +86,11 @@ let armDeferred: {
   reject: (error: Error) => void;
 } | null = null;
 
-vi.mock('@/hooks/use-pull-requests', () => ({
+vi.mock('@/hooks/use-pull-requests', async (importOriginal) => ({
+  // `getAllowedMergeStrategies` / `resolveMergeStrategy` are pure helpers the
+  // driver uses to clamp the snapshotted merge strategy to policy — keep the
+  // real ones so the clamp is actually exercised.
+  ...(await importOriginal<typeof import('@/hooks/use-pull-requests')>()),
   useSetAutoComplete: (_projectId: string, prId: number) => ({
     mutate: (params: { enabled: boolean }) => {
       setAutoComplete({ prId, ...params });

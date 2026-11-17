@@ -2013,6 +2013,52 @@ describe('setPullRequestAutoComplete', () => {
     })).rejects.toThrow('TF401181');
   });
 
+  it('leaves mergeStrategy undefined when Azure reports completion options without one', async () => {
+    // Azure returns `completionOptions` as soon as ANY option is set, with
+    // `mergeStrategy` absent until a strategy is actually chosen. Defaulting it
+    // to 'noFastForward' here is what made the UI arm auto-complete with a
+    // strategy a squash-only repo rejects ("Merge strategy is not alowed by
+    // policy"). It must stay absent so callers clamp it to the repo's policy.
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse(
+        {
+          pullRequestId: 123,
+          title: 'Test PR',
+          status: 'active',
+          isDraft: false,
+          createdBy: {
+            id: 'owner-id',
+            displayName: 'PR Owner',
+            uniqueName: 'owner@example.com',
+          },
+          creationDate: '2026-01-01T00:00:00Z',
+          sourceRefName: 'refs/heads/feature',
+          targetRefName: 'refs/heads/main',
+          autoCompleteSetBy: { id: 'owner-id', displayName: 'PR Owner' },
+          completionOptions: { deleteSourceBranch: true },
+        },
+        { ok: true },
+      ),
+    );
+
+    const result = await setPullRequestAutoComplete({
+      providerId: 'provider-1',
+      projectId: 'project',
+      repoId: 'repo',
+      pullRequestId: 123,
+      enabled: true,
+      autoCompleteSetById: 'owner-id',
+      completionOptions: {
+        mergeStrategy: 'squash',
+        deleteSourceBranch: true,
+        transitionWorkItems: false,
+      },
+    });
+
+    expect(result.completionOptions?.mergeStrategy).toBeUndefined();
+    expect(result.completionOptions?.deleteSourceBranch).toBe(true);
+  });
+
   it('sends optional policy ids in completion options', async () => {
     vi.mocked(fetch).mockResolvedValue(
       jsonResponse(

@@ -8,17 +8,19 @@
 import { useCallback, useEffect, useRef } from 'react';
 
 import {
-  type PrCompletionQueueEntry,
-  usePrCompletionQueueProjectIds,
-  usePrCompletionQueueStore,
-} from '@/stores/pr-completion-queue';
-import {
+  getAllowedMergeStrategies,
+  resolveMergeStrategy,
   useInvalidatePullRequestDetails,
   usePullRequest,
   usePullRequestPolicyEvaluations,
   useRequeuePolicyEvaluation,
   useSetAutoComplete,
 } from '@/hooks/use-pull-requests';
+import {
+  type PrCompletionQueueEntry,
+  usePrCompletionQueueProjectIds,
+  usePrCompletionQueueStore,
+} from '@/stores/pr-completion-queue';
 import type { AzureDevOpsPullRequestDetails } from '@/lib/api';
 import type { AzureDevOpsPolicyEvaluation as AzurePolicyEvaluation } from '@/lib/api';
 import { useBackgroundJobsStore } from '@/stores/background-jobs';
@@ -464,7 +466,24 @@ function QueueEntryRunner({ entry }: { entry: PrCompletionQueueEntry }) {
       .mutateAsync({
         enabled: true,
         autoCompleteSetById: entry.autoCompleteSetById,
-        completionOptions: entry.completionOptions,
+        // Best-effort re-check of the snapshotted strategy against the
+        // "Limit merge types" policy: the entry is snapshotted at enqueue
+        // time (already clamped there) but armed much later, so a policy
+        // tightened in between would make Azure reject the whole PATCH.
+        //
+        // This reads the evaluations query key shared with the feed rows and
+        // the details view rather than fetching its own — our observer is
+        // `enabled` only once armed. So it clamps when that cache is warm
+        // (the normal case) and is a no-op when it is cold, because
+        // `getAllowedMergeStrategies([])` allows every strategy. A no-op
+        // means the snapshot goes out unchanged, never a wrong strategy.
+        completionOptions: {
+          ...entry.completionOptions,
+          mergeStrategy: resolveMergeStrategy({
+            preferred: entry.completionOptions.mergeStrategy,
+            allowed: getAllowedMergeStrategies(evaluations),
+          }),
+        },
       })
       .then((updatedPr) => {
         if (updatedPr.status === 'completed') {
@@ -506,6 +525,7 @@ function QueueEntryRunner({ entry }: { entry: PrCompletionQueueEntry }) {
     entry.id,
     entry.prTitle,
     entry.status,
+    evaluations,
     disarm,
     isStillQueued,
     isCurrentQueueHead,
