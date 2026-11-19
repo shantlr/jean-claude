@@ -35,6 +35,17 @@ export class CodexJsonRpcError extends Error {
   }
 }
 
+export class CodexJsonRpcParseError extends Error {
+  constructor(lineLength: number, error: unknown) {
+    super(
+      `Failed to parse Codex JSON-RPC line (length=${lineLength}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    this.name = 'CodexJsonRpcParseError';
+  }
+}
+
 type PendingRequest = {
   method: string;
   resolve: (value: unknown) => void;
@@ -185,13 +196,7 @@ export class CodexJsonRpcClient {
     try {
       message = JSON.parse(line);
     } catch (error) {
-      this.emitError(
-        new Error(
-          `Failed to parse Codex JSON-RPC line: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        ),
-      );
+      this.emitError(new CodexJsonRpcParseError(line.length, error));
       return;
     }
 

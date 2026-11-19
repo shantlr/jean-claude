@@ -10,6 +10,7 @@ import type { AgentBackendType } from '@shared/agent-backend-types';
 import type { AssistantMessage as OcAssistantMessage } from '@opencode-ai/sdk/v2';
 
 import { dbg } from '../../lib/debug';
+import { CodexJsonRpcParseError } from './codex/codex-json-rpc-client';
 
 function supported<Implementation>(
   implementation: Implementation,
@@ -588,7 +589,9 @@ async function generateWithCodex({
     });
     const unsubscribeError = client.onError((error) => {
       dbg.agent('Codex generation client error: %O', error);
-      resolveResult?.(CODEX_FAILED);
+      if (!(error instanceof CodexJsonRpcParseError)) {
+        resolveResult?.(CODEX_FAILED);
+      }
     });
     abortGeneration = () => resolveResult?.(CODEX_ABORTED);
 

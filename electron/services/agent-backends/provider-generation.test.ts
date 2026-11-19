@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+
+import type { CodexJsonRpcProcess } from './codex/codex-json-rpc-client';
 
 describe('restricted claude-code generation toolset', () => {
   const options: Array<Record<string, unknown>> = [];
@@ -69,5 +73,88 @@ describe('restricted claude-code generation toolset', () => {
 
     expect(options[0].tools).toBeUndefined();
     expect(options[0].disallowedTools).toBeUndefined();
+  });
+});
+
+describe('Codex generation protocol recovery', () => {
+  it('continues a commit-message generation after an invalid stdout line', async () => {
+    vi.resetModules();
+    const {
+      CodexJsonRpcClient,
+      CodexJsonRpcParseError,
+    } = await import('./codex/codex-json-rpc-client');
+
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const proc = Object.assign(new EventEmitter(), {
+      stdin,
+      stdout,
+      kill: vi.fn(),
+    }) as unknown as CodexJsonRpcProcess & {
+      stdin: PassThrough;
+      stdout: PassThrough;
+    };
+    const client = new CodexJsonRpcClient({ process: proc });
+    const errors: Error[] = [];
+    client.onError((error) => errors.push(error));
+
+    vi.doMock('./codex/codex-app-server', () => ({
+      getOrCreateCodexAppServer: async () => ({ client }),
+    }));
+
+    const send = (message: unknown) => {
+      stdout.write(`${JSON.stringify(message)}\n`);
+    };
+    stdin.on('data', (chunk: Buffer) => {
+      const request = JSON.parse(chunk.toString()) as {
+        id: number;
+        method: string;
+      };
+      if (request.method === 'thread/start') {
+        send({ id: request.id, result: { thread: { id: 'thread-1' } } });
+      } else if (request.method === 'turn/start') {
+        stdout.write('and push it\n');
+        send({ id: request.id, result: { turn: { id: 'turn-1' } } });
+        setTimeout(() => {
+          send({
+            method: 'item/agentMessage/delta',
+            params: {
+              threadId: 'thread-1',
+              turnId: 'turn-1',
+              delta: '{"title":"fix: preserve generated message","body":""}',
+            },
+          });
+          send({
+            method: 'turn/completed',
+            params: { threadId: 'thread-1', turnId: 'turn-1' },
+          });
+        }, 0);
+      }
+    });
+
+    try {
+      const { codexStructuredGenerationCapability } = await import(
+        './provider-generation'
+      );
+      const result = await codexStructuredGenerationCapability.generate({
+        model: 'default',
+        prompt: 'generate a commit message',
+        skillName: 'commit-message',
+        outputSchema: { type: 'object' },
+        abortController: new AbortController(),
+      });
+
+      expect(result.output).toEqual({
+        title: 'fix: preserve generated message',
+        body: '',
+      });
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toBeInstanceOf(CodexJsonRpcParseError);
+      expect(errors[0].message).toContain('(length=11)');
+    } finally {
+      client.dispose();
+      vi.doUnmock('./codex/codex-app-server');
+      vi.resetModules();
+    }
   });
 });

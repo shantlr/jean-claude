@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   CodexJsonRpcClient,
   CodexJsonRpcError,
+  CodexJsonRpcParseError,
   type CodexJsonRpcProcess,
 } from './codex-json-rpc-client';
 
@@ -192,7 +193,23 @@ describe('CodexJsonRpcClient', () => {
     await nextTick();
 
     expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain('Failed to parse Codex JSON-RPC line');
+    expect(errors[0]).toBeInstanceOf(CodexJsonRpcParseError);
+    expect(errors[0].message).toContain(
+      'Failed to parse Codex JSON-RPC line (length=10)',
+    );
+  });
+
+  it('parses a complete JSON-RPC line larger than 20KB across stream chunks', async () => {
+    const proc = createFakeProcess();
+    const client = new CodexJsonRpcClient({ process: proc });
+    const payload = 'x'.repeat(20_600);
+    const promise = client.request('model/list');
+    const line = JSON.stringify({ id: 1, result: { payload } });
+
+    proc.stdout.write(line.slice(0, 10_000));
+    proc.stdout.write(`${line.slice(10_000)}\n`);
+
+    await expect(promise).resolves.toEqual({ payload });
   });
 
   it('rejects pending requests when process exits', async () => {
