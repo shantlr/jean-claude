@@ -2130,6 +2130,338 @@ describe('setPullRequestAutoComplete', () => {
       }),
     );
   });
+
+  // Regression: the renderer clamps the strategy from policy *evaluations*,
+  // but Azure often omits a repo-wide "Limit merge types" policy from that
+  // list, so a squash-only repo still got `noFastForward` and rejected the
+  // whole PATCH. The main process now clamps from policy *configurations*.
+  const prPayload = (overrides: Record<string, unknown> = {}) => ({
+    pullRequestId: 123,
+    title: 'Test PR',
+    status: 'active',
+    isDraft: false,
+    createdBy: {
+      id: 'owner-id',
+      displayName: 'PR Owner',
+      uniqueName: 'owner@example.com',
+    },
+    creationDate: '2026-01-01T00:00:00Z',
+    sourceRefName: 'refs/heads/feature',
+    targetRefName: 'refs/heads/main',
+    autoCompleteSetBy: { id: 'owner-id', displayName: 'PR Owner' },
+    ...overrides,
+  });
+
+  const mergeTypePolicy = (settings: Record<string, unknown>) => ({
+    isEnabled: true,
+    isDeleted: false,
+    type: { id: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab' },
+    settings: {
+      scope: [{ repositoryId: 'repo', refName: 'refs/heads/main', matchKind: 'Exact' }],
+      ...settings,
+    },
+  });
+
+  const routeFetch = (opts: {
+    policies?: unknown[];
+    patch?: (body: Record<string, unknown>) => Response;
+  }) => {
+    const patchBodies: Record<string, unknown>[] = [];
+    vi.mocked(fetch).mockImplementation((async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/policy/configurations')) {
+        return jsonResponse({ value: opts.policies ?? [] }, { ok: true });
+      }
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patchBodies.push(body);
+        return (
+          opts.patch?.(body) ?? jsonResponse(prPayload(), { ok: true })
+        );
+      }
+      return jsonResponse(prPayload(), { ok: true });
+    }) as unknown as typeof fetch);
+    return patchBodies;
+  };
+
+  const armWith = (mergeStrategy: string) =>
+    setPullRequestAutoComplete({
+      providerId: 'provider-1',
+      projectId: 'project',
+      repoId: 'repo',
+      pullRequestId: 123,
+      enabled: true,
+      autoCompleteSetById: 'owner-id',
+      completionOptions: {
+        mergeStrategy,
+        deleteSourceBranch: true,
+        transitionWorkItems: false,
+      },
+    });
+
+  it('clamps a policy-forbidden strategy before sending the PATCH', async () => {
+    const patchBodies = routeFetch({
+      policies: [mergeTypePolicy({ allowSquash: true, allowNoFastForward: false })],
+    });
+
+    await armWith('noFastForward');
+
+    expect(patchBodies).toHaveLength(1);
+    expect(
+      (patchBodies[0]!.completionOptions as { mergeStrategy: string })
+        .mergeStrategy,
+    ).toBe('squash');
+  });
+
+  it('keeps the requested strategy when policy allows it', async () => {
+    const patchBodies = routeFetch({
+      policies: [mergeTypePolicy({ allowSquash: true, allowRebase: true })],
+    });
+
+    await armWith('squash');
+
+    expect(
+      (patchBodies[0]!.completionOptions as { mergeStrategy: string })
+        .mergeStrategy,
+    ).toBe('squash');
+  });
+
+  it('ignores a merge-type policy scoped to another branch', async () => {
+    const patchBodies = routeFetch({
+      policies: [
+        {
+          ...mergeTypePolicy({ allowSquash: true }),
+          settings: {
+            scope: [
+              { repositoryId: 'repo', refName: 'refs/heads/release', matchKind: 'Exact' },
+            ],
+            allowSquash: true,
+          },
+        },
+      ],
+    });
+
+    await armWith('noFastForward');
+
+    expect(
+      (patchBodies[0]!.completionOptions as { mergeStrategy: string })
+        .mergeStrategy,
+    ).toBe('noFastForward');
+  });
+
+  it('retries another strategy when Azure still rejects the one it was given', async () => {
+    const patchBodies = routeFetch({
+      policies: [mergeTypePolicy({ allowNoFastForward: true, allowSquash: true })],
+      patch: (body) =>
+        (body.completionOptions as { mergeStrategy: string }).mergeStrategy ===
+        'noFastForward'
+          ? jsonResponse(
+              { message: 'Merge strategy is not alowed by policy' },
+              { ok: false, status: 400 },
+            )
+          : jsonResponse(prPayload(), { ok: true }),
+    });
+
+    await armWith('noFastForward');
+
+    expect(
+      patchBodies.map(
+        (b) => (b.completionOptions as { mergeStrategy: string }).mergeStrategy,
+      ),
+    ).toEqual(['noFastForward', 'squash']);
+  });
+
+  it('still retries when two policies intersect to no allowed strategy', async () => {
+    // Disjoint policies make the intersection empty. Reporting that as "clamp
+    // to nothing" used to cancel the clamp AND its retries, leaving one PATCH
+    // with the strategy the policy already forbade.
+    const patchBodies = routeFetch({
+      policies: [
+        mergeTypePolicy({ allowSquash: true }),
+        mergeTypePolicy({ allowNoFastForward: true }),
+      ],
+      patch: (body) =>
+        (body.completionOptions as { mergeStrategy: string }).mergeStrategy ===
+        'noFastForward'
+          ? jsonResponse(
+              { message: 'Merge strategy is not alowed by policy' },
+              { ok: false, status: 400 },
+            )
+          : jsonResponse(prPayload(), { ok: true }),
+    });
+
+    await armWith('noFastForward');
+
+    expect(
+      patchBodies.map(
+        (b) => (b.completionOptions as { mergeStrategy: string }).mergeStrategy,
+      ),
+    ).toEqual(['noFastForward', 'squash']);
+  });
+
+  it('retries beyond the policy-allowed set when Azure disagrees with the policy', async () => {
+    // The policy read is a hint: scope matching is heuristic and settings can
+    // be stale, so a strategy outside `allowed` must still be reachable.
+    const patchBodies = routeFetch({
+      policies: [mergeTypePolicy({ allowNoFastForward: true })],
+      patch: (body) =>
+        (body.completionOptions as { mergeStrategy: string }).mergeStrategy ===
+        'rebase'
+          ? jsonResponse(prPayload(), { ok: true })
+          : jsonResponse(
+              { message: 'Merge strategy is not alowed by policy' },
+              { ok: false, status: 400 },
+            ),
+    });
+
+    await armWith('noFastForward');
+
+    expect(
+      patchBodies.map(
+        (b) => (b.completionOptions as { mergeStrategy: string }).mergeStrategy,
+      ),
+    ).toEqual(['noFastForward', 'squash', 'rebase']);
+  });
+
+  it('applies a project-wide policy that names no repository', async () => {
+    const patchBodies = routeFetch({
+      policies: [
+        {
+          isEnabled: true,
+          isDeleted: false,
+          type: { id: 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab' },
+          settings: {
+            scope: [{ repositoryId: null }],
+            allowSquash: true,
+          },
+        },
+      ],
+    });
+
+    await armWith('noFastForward');
+
+    expect(
+      (patchBodies[0]!.completionOptions as { mergeStrategy: string })
+        .mergeStrategy,
+    ).toBe('squash');
+  });
+
+  it('ignores a disabled or deleted merge-type policy', async () => {
+    const patchBodies = routeFetch({
+      policies: [
+        { ...mergeTypePolicy({ allowSquash: true }), isEnabled: false },
+        { ...mergeTypePolicy({ allowSquash: true }), isDeleted: true },
+      ],
+    });
+
+    await armWith('noFastForward');
+
+    expect(
+      (patchBodies[0]!.completionOptions as { mergeStrategy: string })
+        .mergeStrategy,
+    ).toBe('noFastForward');
+  });
+
+  it('leaves an omitted merge strategy omitted instead of inventing one', async () => {
+    // An absent `mergeStrategy` means "keep whatever the PR already has".
+    // Injecting the first policy-allowed value here would arm a merge style
+    // nobody chose.
+    const patchBodies = routeFetch({
+      policies: [mergeTypePolicy({ allowSquash: true })],
+    });
+
+    await setPullRequestAutoComplete({
+      providerId: 'provider-1',
+      projectId: 'project',
+      repoId: 'repo',
+      pullRequestId: 123,
+      enabled: true,
+      autoCompleteSetById: 'owner-id',
+      completionOptions: {
+        mergeStrategy: undefined as unknown as string,
+        deleteSourceBranch: true,
+        transitionWorkItems: false,
+      },
+    });
+
+    expect(patchBodies[0]!.completionOptions).not.toHaveProperty(
+      'mergeStrategy',
+    );
+  });
+
+  it('falls back to every strategy when the policy read fails', async () => {
+    const patchBodies: Record<string, unknown>[] = [];
+    vi.mocked(fetch).mockImplementation((async (
+      url: string,
+      init?: RequestInit,
+    ) => {
+      if (String(url).includes('/policy/configurations')) {
+        return jsonResponse({ message: 'forbidden' }, { ok: false, status: 403 });
+      }
+      if (init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        patchBodies.push(body);
+        return (body.completionOptions as { mergeStrategy: string })
+          .mergeStrategy === 'squash'
+          ? jsonResponse(prPayload(), { ok: true })
+          : jsonResponse(
+              { message: 'Merge strategy is not alowed by policy' },
+              { ok: false, status: 400 },
+            );
+      }
+      return jsonResponse(prPayload(), { ok: true });
+    }) as unknown as typeof fetch);
+
+    await armWith('noFastForward');
+
+    expect(
+      patchBodies.map(
+        (b) => (b.completionOptions as { mergeStrategy: string }).mergeStrategy,
+      ),
+    ).toEqual(['noFastForward', 'squash']);
+  });
+
+  it('names the requested and attempted strategies when every attempt fails', async () => {
+    routeFetch({
+      policies: [mergeTypePolicy({ allowSquash: true })],
+      patch: () =>
+        jsonResponse(
+          { message: 'Merge strategy is not alowed by policy' },
+          { ok: false, status: 400 },
+        ),
+    });
+
+    await expect(armWith('noFastForward')).rejects.toThrow(
+      /requested noFastForward, tried squash, noFastForward, rebase, rebaseMerge/,
+    );
+  });
+
+  it('sends exactly one PATCH and no policy lookup when disarming', async () => {
+    // A disarmed PR comes back without `autoCompleteSetBy`.
+    const patchBodies = routeFetch({
+      policies: [],
+      patch: () =>
+        jsonResponse(prPayload({ autoCompleteSetBy: undefined }), { ok: true }),
+    });
+
+    await setPullRequestAutoComplete({
+      providerId: 'provider-1',
+      projectId: 'project',
+      repoId: 'repo',
+      pullRequestId: 123,
+      enabled: false,
+    });
+
+    expect(patchBodies).toEqual([
+      { autoCompleteSetBy: { id: '00000000-0000-0000-0000-000000000000' } },
+    ]);
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) =>
+          String(url).includes('/policy/configurations'),
+        ),
+    ).toHaveLength(0);
+  });
 });
 
 describe('markPullRequestDraft', () => {

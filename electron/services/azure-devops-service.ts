@@ -3716,6 +3716,130 @@ export async function votePullRequest(params: {
   }
 }
 
+const MERGE_TYPE_POLICY_TYPE_ID = 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab';
+
+type MergeStrategyName = 'noFastForward' | 'squash' | 'rebase' | 'rebaseMerge';
+
+// Canonical order. Azure has no notion of a "default" strategy, so when the
+// requested one is forbidden we fall back to the first allowed one here.
+const MERGE_STRATEGY_SETTING_KEYS: Array<[MergeStrategyName, string]> = [
+  ['noFastForward', 'allowNoFastForward'],
+  ['squash', 'allowSquash'],
+  ['rebase', 'allowRebase'],
+  ['rebaseMerge', 'allowRebaseMerge'],
+];
+
+function scopeMatches(
+  scope: { repositoryId?: string | null; refName?: string; matchKind?: string },
+  params: { repoId: string; targetRefName?: string },
+): boolean {
+  if (
+    scope.repositoryId &&
+    scope.repositoryId.toLowerCase() !== params.repoId.toLowerCase()
+  ) {
+    return false;
+  }
+  if (!scope.refName) return true;
+  // The scope names a branch but we do not know the PR's target branch: treat
+  // the policy as not applicable rather than applicable. `true` here would let
+  // a `release`-only policy clamp a `main` PR; `false` degrades to "no policy
+  // known", which the retry loop below already handles.
+  if (!params.targetRefName) return false;
+  return scope.matchKind === 'Exact'
+    ? scope.refName.toLowerCase() === params.targetRefName.toLowerCase()
+    : params.targetRefName.toLowerCase().startsWith(scope.refName.toLowerCase());
+}
+
+/**
+ * Reads the "Limit merge types" branch policy from the policy
+ * *configurations* API.
+ *
+ * The renderer used to derive this from policy *evaluations*, but Azure only
+ * returns an evaluation for a policy that actually participates in the PR's
+ * gating. A repository-wide "Limit merge types" policy is frequently absent
+ * from that list, so the renderer saw "no policy" and happily sent
+ * `noFastForward` to a squash-only repo — Azure then rejected the whole PATCH
+ * with "Merge strategy is not alowed by policy". Configurations always list it.
+ *
+ * Returns `null` when no merge-type policy applies (every strategy allowed) so
+ * callers can distinguish that from "policy allows nothing".
+ */
+async function getPolicyAllowedMergeStrategies(params: {
+  providerId: string;
+  projectId: string;
+  repoId: string;
+  targetRefName?: string;
+}): Promise<MergeStrategyName[] | null> {
+  const { authHeader, orgName } = await getProviderAuth(params.providerId);
+  // `policyType` filters server-side. This endpoint paginates, and without the
+  // filter a project with hundreds of configurations could return the
+  // merge-type policy on a page we never read — silently disabling the clamp.
+  const url = `https://dev.azure.com/${orgName}/${params.projectId}/_apis/policy/configurations?policyType=${MERGE_TYPE_POLICY_TYPE_ID}&api-version=7.0`;
+
+  const response = await fetch(url, { headers: { Authorization: authHeader } });
+  if (!response.ok) {
+    dbg.azure('merge-policy:configurations-failed', {
+      status: response.status,
+    });
+    return null;
+  }
+
+  const data: {
+    value: Array<{
+      isEnabled: boolean;
+      isDeleted?: boolean;
+      type: { id: string };
+      settings: Record<string, unknown> & {
+        scope?: Array<{
+          repositoryId?: string | null;
+          refName?: string;
+          matchKind?: string;
+        }>;
+      };
+    }>;
+  } = await response.json();
+
+  const applicable = data.value.filter(
+    (c) =>
+      c.isEnabled &&
+      !c.isDeleted &&
+      c.type.id.toLowerCase() === MERGE_TYPE_POLICY_TYPE_ID &&
+      (c.settings.scope ?? []).some((scope) => scopeMatches(scope, params)),
+  );
+
+  if (applicable.length === 0) {
+    dbg.azure('merge-policy:none-applicable', {
+      repoId: params.repoId,
+      targetRefName: params.targetRefName,
+    });
+    return null;
+  }
+
+  // Several policies can target the same branch; a strategy is usable only if
+  // every one of them allows it.
+  const allowed = MERGE_STRATEGY_SETTING_KEYS.filter(([, key]) =>
+    applicable.every((c) => c.settings[key] === true),
+  ).map(([strategy]) => strategy);
+
+  dbg.azure('merge-policy:allowed', {
+    repoId: params.repoId,
+    targetRefName: params.targetRefName,
+    policyCount: applicable.length,
+    allowed,
+  });
+
+  // Two policies with disjoint allowances (or settings we failed to read)
+  // intersect to nothing. Reporting `[]` would be read as "clamp to nothing",
+  // which silently cancels both the clamp and its retries, so report the
+  // honest answer: we do not know what is allowed.
+  return allowed.length > 0 ? allowed : null;
+}
+
+function isMergeStrategyPolicyError(error: string): boolean {
+  // Azure's own typo ("alowed"); match both spellings defensively.
+  return /merge strategy is not al{1,2}owed by policy/i.test(error);
+}
+
 export async function setPullRequestAutoComplete(params: {
   providerId: string;
   projectId: string;
@@ -3735,40 +3859,129 @@ export async function setPullRequestAutoComplete(params: {
 
   const url = `https://dev.azure.com/${orgName}/${params.projectId}/_apis/git/repositories/${params.repoId}/pullrequests/${params.pullRequestId}?api-version=7.0`;
 
-  const body = params.enabled
-    ? {
-        autoCompleteSetBy: { id: params.autoCompleteSetById },
-        completionOptions: params.completionOptions,
-      }
-    : {
-        autoCompleteSetBy: {
-          id: '00000000-0000-0000-0000-000000000000',
-        },
-      };
+  const attempt = async (mergeStrategy?: string) => {
+    const body = params.enabled
+      ? {
+          autoCompleteSetBy: { id: params.autoCompleteSetById },
+          completionOptions: params.completionOptions
+            ? { ...params.completionOptions, mergeStrategy }
+            : undefined,
+        }
+      : {
+          autoCompleteSetBy: {
+            id: '00000000-0000-0000-0000-000000000000',
+          },
+        };
 
-  const response = await fetch(url, {
-    method: 'PATCH',
-    headers: {
-      Authorization: authHeader,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  });
+    const response = await fetch(url, {
+      method: 'PATCH',
+      headers: {
+        Authorization: authHeader,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
 
-  if (!response.ok) {
-    const error = await response.text();
+    dbg.azure('pr-auto-complete:response', {
+      pullRequestId: params.pullRequestId,
+      enabled: params.enabled,
+      mergeStrategy,
+      status: response.status,
+      ok: response.ok,
+    });
+
+    return response;
+  };
+
+  // Candidate strategies to try, in order. The first is what the caller asked
+  // for; the rest come from the branch's "Limit merge types" policy, which the
+  // renderer cannot see reliably (it only has policy *evaluations*, where a
+  // repo-wide merge-type policy is often absent).
+  const requested = params.completionOptions?.mergeStrategy;
+  const candidates: Array<string | undefined> = [requested];
+
+  if (params.enabled && params.completionOptions) {
+    let allowed: MergeStrategyName[] | null = null;
+    try {
+      const pr = await getPullRequest(params);
+      allowed = await getPolicyAllowedMergeStrategies({
+        providerId: params.providerId,
+        projectId: params.projectId,
+        repoId: params.repoId,
+        targetRefName: pr.targetRefName,
+      });
+    } catch (error) {
+      // Never block arming on the policy lookup; the retry below still covers
+      // a rejected strategy.
+      dbg.azure('merge-policy:lookup-error', {
+        pullRequestId: params.pullRequestId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    // Policy forbids the requested strategy: put the allowed ones first so the
+    // very first PATCH is the one Azure will accept. An *absent* strategy is
+    // left absent — the caller meant "keep whatever the PR already has", and
+    // injecting one here would arm a merge style nobody chose.
+    if (allowed && requested && !allowed.includes(requested as MergeStrategyName)) {
+      candidates.unshift(...allowed);
+    }
+
+    // Every strategy stays a retry candidate, policy-allowed ones first. The
+    // policy read is a hint, not the authority: scope matching is heuristic and
+    // the settings can disagree with what Azure actually enforces. A retry only
+    // ever fires after Azure itself rejected the previous strategy.
+    candidates.push(
+      ...(allowed ?? []),
+      ...MERGE_STRATEGY_SETTING_KEYS.map(([strategy]) => strategy),
+    );
+  }
+
+  const uniqueCandidates = candidates.filter(
+    (value, index) => candidates.indexOf(value) === index,
+  );
+
+  let response: Response | undefined;
+  let lastError = '';
+
+  for (const [index, strategy] of uniqueCandidates.entries()) {
+    response = await attempt(strategy);
+    if (response.ok) break;
+
+    lastError = await response.text();
+
     // The PR may have merged after the cached active state was read. Azure
     // rejects edits to completed PRs, so confirm its current state before
     // reporting an auto-complete failure.
-    if (params.enabled && error.includes('TF401181')) {
+    if (params.enabled && lastError.includes('TF401181')) {
       try {
         const currentPr = await getPullRequest(params);
         if (currentPr.status === 'completed') return currentPr;
       } catch {
         // Preserve the original PATCH error if the follow-up read also fails.
       }
+      break;
     }
-    throw new Error(`Failed to set auto-complete: ${error}`);
+
+    const hasAnotherCandidate = index < uniqueCandidates.length - 1;
+    if (!isMergeStrategyPolicyError(lastError) || !hasAnotherCandidate) break;
+
+    dbg.azure('pr-auto-complete:strategy-rejected-by-policy', {
+      pullRequestId: params.pullRequestId,
+      rejected: strategy,
+      next: uniqueCandidates[index + 1],
+    });
+  }
+
+  if (!response?.ok) {
+    // Azure's rejection body names no strategy, so without this context a
+    // failed arm is indistinguishable from a failed policy read.
+    const attempted = uniqueCandidates.filter(Boolean).join(', ');
+    const context =
+      params.enabled && attempted
+        ? ` (requested ${requested ?? 'none'}, tried ${attempted})`
+        : '';
+    throw new Error(`Failed to set auto-complete${context}: ${lastError}`);
   }
 
   const pr: PullRequestResponse = await response.json();
@@ -3886,7 +4099,6 @@ export async function getPullRequestPolicyEvaluations(params: {
   // here (rather than only via the policy/configurations API). When it is
   // missing the clamp silently falls open to all four strategies, so log what
   // arrived — this is the one assumption the test suite cannot verify.
-  const MERGE_TYPE_POLICY_TYPE_ID = 'fa4e907d-c16b-4a4c-9dfa-4916e5d171ab';
   const mergeTypeEval = enabledEvals.find(
     (e) => e.configuration.type.id === MERGE_TYPE_POLICY_TYPE_ID,
   );
