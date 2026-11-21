@@ -4,6 +4,31 @@ import { estimateAiUsageCost } from './model-pricing';
 
 describe('estimateAiUsageCost', () => {
   it.each([
+    ['gpt-6.2-astra', 8, 40, 0.4, 10],
+    ['gpt-6.2-sol', 2, 10, 0.1, 2.5],
+    ['gpt-6.1-sol', 2, 10, 0.1, 2.5],
+    ['gpt-6.1-terra', 1, 5, 0.05, 1.25],
+    ['gpt-6-astra', 10, 50, 1, 12.5],
+    ['gpt-6-sol', 2, 10, 0.2, 2.5],
+    ['gpt-6-luna', 0.1, 0.5, 0.01, 0.125],
+  ] as const)('prices each token category for %s', (model, input, output, read, write) => {
+    const rates = {
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadTokens: read,
+      cacheCreationTokens: write,
+    };
+    for (const [tokenCategory, rate] of Object.entries(rates)) {
+      const result = estimateAiUsageCost({
+        model: `opencode/openai/${model}`,
+        usage: { [tokenCategory]: 1_000_000 },
+      });
+      expect(result.pricingStatus).toBe('priced');
+      expect(result.estimatedCostUsd).toBeCloseTo(rate, 10);
+    }
+  });
+
+  it.each([
     ['openai/gpt-5.6-sol', 41.75],
     ['openai/gpt-5.6-terra', 20.875],
     ['openai/gpt-5.6-luna', 8.35],
