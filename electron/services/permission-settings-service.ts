@@ -37,6 +37,7 @@ import type {
   WorktreePermissionScope,
 } from '../../shared/permission-types';
 import { dbg } from '../lib/debug';
+import { isEnoent } from '../lib/fs';
 
 import { emitPermissionsChanged } from './permission-event-service';
 
@@ -113,6 +114,40 @@ type LegacyClaudeSettings = {
     deny?: string[];
   };
 };
+
+function normalizeClaudeWebFetchRule(rule: string): string {
+  return rule.replace(/^webfetch(?=\(domain:[^()]+\)$)/i, 'WebFetch');
+}
+
+export async function repairClaudeLocalWebFetchRules(rootDir: string): Promise<void> {
+  const filePath = getSettingsLocalPath(rootDir);
+  await withProjectWriteLock(rootDir, async () => {
+    try {
+      const settings = JSON.parse(await fs.readFile(filePath, 'utf8')) as {
+        permissions?: Partial<Record<'allow' | 'ask' | 'deny', unknown>>;
+      } | null;
+      let repaired = 0;
+      for (const action of ['allow', 'ask', 'deny'] as const) {
+        const entries = settings?.permissions?.[action];
+        if (!Array.isArray(entries)) continue;
+        for (const [index, entry] of entries.entries()) {
+          if (typeof entry !== 'string') continue;
+          const normalized = normalizeClaudeWebFetchRule(entry);
+          if (normalized === entry) continue;
+          entries[index] = normalized;
+          repaired++;
+        }
+      }
+      if (repaired === 0) return;
+      await writeFileAtomic(filePath, JSON.stringify(settings, null, 2) + '\n');
+      dbg.agentPermission('Repaired %d WebFetch rule(s) in %s', repaired, filePath);
+    } catch (error) {
+      if (!isEnoent(error)) {
+        dbg.agentPermission('Could not repair WebFetch rules in %s: %s', filePath, (error as Error).name);
+      }
+    }
+  });
+}
 
 function legacyArraysToScope(allow: string[], deny: string[]): PermissionScope {
   const scope: PermissionScope = {};
@@ -1370,7 +1405,10 @@ export function compileForClaude(rules: ResolvedPermissionRule[]): {
     ) {
       continue;
     }
-    const claudeName = toolNameMap[rule.tool] ?? rule.tool;
+    // Legacy imports store the entire WebFetch domain rule as a lowercase key.
+    const claudeName =
+      toolNameMap[rule.tool] ??
+      normalizeClaudeWebFetchRule(rule.tool);
 
     if (rule.tool === 'bash' && rule.pattern !== '*') {
       // Bash with specific pattern → Bash(pattern)

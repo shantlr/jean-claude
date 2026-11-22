@@ -32,6 +32,7 @@ import {
   isContainedInRoot,
   resolveWithinRoot,
   resolveRules,
+  repairClaudeLocalWebFetchRules,
   seedDefaultProjectPermissions,
   compileForClaude,
 } from './permission-settings-service';
@@ -287,7 +288,49 @@ describe('compileForOpenCode', () => {
   });
 });
 
+describe('repairClaudeLocalWebFetchRules', () => {
+  it('repairs existing domain rules and preserves other settings', async () => {
+    const rootDir = await createTempProject();
+    const filePath = path.join(rootDir, '.claude/settings.local.json');
+    const settings = {
+      permissions: {
+        allow: ['Read', 'webfetch(domain:docs.example.com)'],
+        ask: ['webfetch(domain:ask.example.com)'],
+        deny: ['webfetch(domain:private.example.com)'],
+        defaultMode: 'plan',
+      },
+      env: { EXAMPLE: 'webfetch(domain:docs.example.com)' },
+    };
+    await fs.mkdir(path.dirname(filePath), { recursive: true });
+    await fs.writeFile(filePath, JSON.stringify(settings));
+
+    await repairClaudeLocalWebFetchRules(rootDir);
+
+    expect(JSON.parse(await fs.readFile(filePath, 'utf8'))).toEqual({
+      ...settings,
+      permissions: {
+        ...settings.permissions,
+        allow: ['Read', 'WebFetch(domain:docs.example.com)'],
+        ask: ['WebFetch(domain:ask.example.com)'],
+        deny: ['WebFetch(domain:private.example.com)'],
+      },
+    });
+  });
+});
+
 describe('compileForClaude', () => {
+  it('restores Claude casing for legacy WebFetch domain rules', () => {
+    expect(
+      compileForClaude([
+        { tool: 'webfetch(domain:docs.example.com)', pattern: '*', action: 'allow' },
+        { tool: 'webfetch(domain:private.example.com)', pattern: '*', action: 'deny' },
+      ]),
+    ).toEqual({
+      allow: ['WebFetch(domain:docs.example.com)'],
+      deny: ['WebFetch(domain:private.example.com)'],
+    });
+  });
+
   it('omits digit-regex rules for backend compilation', () => {
     expect(
       compileForClaude([

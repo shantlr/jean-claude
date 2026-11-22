@@ -60,6 +60,7 @@ import {
   evaluatePermissionWithMatch,
   flattenScope,
   normalizeToolRequest,
+  repairClaudeLocalWebFetchRules,
 } from '../../permission-settings-service';
 import { dbg } from '../../../lib/debug';
 import { getChildProcessEnv } from '../../../lib/child-process-env';
@@ -779,6 +780,7 @@ export class ClaudeCodeBackend implements AgentBackend {
     session: ClaudeSession,
     sessionKey: string,
   ): Promise<void> {
+    await repairClaudeLocalWebFetchRules(config.cwd);
     session.eventChannel.push({
       type: 'entry',
       rawMessageId: null,
