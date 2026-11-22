@@ -1630,6 +1630,129 @@ describe('CodexBackend', () => {
     vi.useRealTimers();
   });
 
+  it('does not complete after idle timeout while Codex reports the thread active', async () => {
+    vi.useFakeTimers();
+    const { backend, emitNotification, unsubscribe } = createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+
+    emitNotification({
+      method: 'thread/status/changed',
+      params: {
+        threadId: 'thread-1',
+        status: { type: 'active', activeFlags: [] },
+      },
+    });
+    emitNotification({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        item: {
+          id: 'user-1',
+          type: 'userMessage',
+          content: [{ type: 'text', text: 'Hello' }],
+        },
+      },
+    });
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(unsubscribe).not.toHaveBeenCalled();
+
+    emitNotification({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        item: { id: 'msg-1', type: 'agentMessage', text: 'Done' },
+      },
+    });
+    emitNotification({
+      method: 'thread/status/changed',
+      params: { threadId: 'thread-1', status: { type: 'idle' } },
+    });
+
+    const types: string[] = [];
+    for (let i = 0; i < 10; i += 1) {
+      const next = await iterator.next();
+      if (next.done) break;
+      types.push(next.value.type);
+      if (next.value.type === 'complete') break;
+    }
+    expect(types.at(-1)).toBe('complete');
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it('still completes once the active thread goes silent for the stall timeout', async () => {
+    vi.useFakeTimers();
+    const { backend, emitNotification, unsubscribe } = createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+
+    emitNotification({
+      method: 'thread/status/changed',
+      params: {
+        threadId: 'thread-1',
+        status: { type: 'active', activeFlags: [] },
+      },
+    });
+    emitNotification({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        item: { id: 'cmd-1', type: 'commandExecution', command: 'true' },
+      },
+    });
+    await iterator.next();
+
+    const complete = iterator.next();
+    await vi.advanceTimersByTimeAsync(15 * 60_000);
+    await expect(complete).resolves.toMatchObject({
+      value: { type: 'complete', result: { isError: false } },
+    });
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it('reports an error when the Codex app-server dies mid-turn', async () => {
+    vi.useFakeTimers();
+    const { backend, emitError, emitNotification, unsubscribe } =
+      createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+
+    emitNotification({
+      method: 'thread/status/changed',
+      params: {
+        threadId: 'thread-1',
+        status: { type: 'active', activeFlags: [] },
+      },
+    });
+
+    const next = iterator.next();
+    emitError(new Error('Codex process exited with code 1'));
+    await expect(next).resolves.toMatchObject({
+      value: {
+        type: 'error',
+        error: 'Codex stopped responding: Codex process exited with code 1',
+      },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({ done: true });
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
   it('does not complete while an MCP elicitation is pending', async () => {
     vi.useFakeTimers();
     const { backend, client, emitNotification, emitRequest, unsubscribe } =
@@ -1969,8 +2092,10 @@ function createBackend(
   let requestListener:
     | ((message: { id: number | string; method: string; params?: unknown }) => void)
     | null = null;
+  let errorListener: ((error: Error) => void) | null = null;
   const unsubscribe = vi.fn();
   const unsubscribeRequest = vi.fn();
+  const unsubscribeError = vi.fn();
   const request = vi.fn(async (method: string) => {
     if (method === 'thread/start' || method === 'thread/resume') {
       return (
@@ -1996,6 +2121,10 @@ function createBackend(
     onRequest: vi.fn((listener) => {
       requestListener = listener;
       return unsubscribeRequest;
+    }),
+    onError: vi.fn((listener) => {
+      errorListener = listener;
+      return unsubscribeError;
     }),
   };
   const serverDispose = vi.fn(async () => undefined);
@@ -2029,9 +2158,13 @@ function createBackend(
     }) => {
       requestListener?.(message);
     },
+    emitError: (error: Error) => {
+      errorListener?.(error);
+    },
     persistRaw,
     serverDispose,
     unsubscribe,
+    unsubscribeError,
     unsubscribeRequest,
   };
 }

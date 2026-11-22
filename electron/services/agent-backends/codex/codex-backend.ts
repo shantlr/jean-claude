@@ -44,7 +44,13 @@ import type {
 } from './codex-json-rpc-client';
 import type { CodexNormalizationContext } from './normalize-codex-message-v2';
 
+/** Fallback turn end when Codex went quiet and we have no reason to believe it
+ *  is still working (last `thread/status/changed` was not `active`). */
 const CODEX_IDLE_COMPLETION_TIMEOUT_MS = 60_000;
+/** Fallback turn end while Codex still reports the thread `active`. A long
+ *  silent stretch there is normal (model thinking / server-side queueing), so
+ *  this only guards against an app-server that died without saying so. */
+const CODEX_ACTIVE_STALL_TIMEOUT_MS = 15 * 60_000;
 
 class AsyncEventChannel<T> {
   private queue: T[] = [];
@@ -105,6 +111,9 @@ type CodexSessionState = {
   messageIndex: number;
   unsubscribe: (() => void) | null;
   unsubscribeRequest: (() => void) | null;
+  /** Dropped when the app-server process dies, so a crash surfaces as an error
+   *  instead of waiting out the stall timeout. */
+  unsubscribeError: (() => void) | null;
   processing: Promise<void>;
   closed: boolean;
   pendingItemIds: Set<string>;
@@ -127,6 +136,9 @@ type CodexSessionState = {
   /** Step-scoped rules, re-appended on every refresh so they survive it. */
   persistedPermissionRules: ResolvedPermissionRule[];
   sawTurnActivity: boolean;
+  /** Last status Codex reported for the thread. `true` means Codex considers
+   *  the turn still running, so silence must not be read as "turn finished". */
+  threadActive: boolean;
   idleCompletionTimer: ReturnType<typeof setTimeout> | null;
   rawDeltaRows: Map<
     string,
@@ -199,6 +211,7 @@ export class CodexBackend implements AgentBackend {
       messageIndex: this.taskContext.sessionStartIndex,
       unsubscribe: null,
       unsubscribeRequest: null,
+      unsubscribeError: null,
       processing: Promise.resolve(),
       closed: false,
       pendingItemIds: new Set(),
@@ -207,6 +220,7 @@ export class CodexBackend implements AgentBackend {
       permissionRules: [],
       persistedPermissionRules: [],
       sawTurnActivity: false,
+      threadActive: false,
       idleCompletionTimer: null,
       rawDeltaRows: new Map(),
       pendingApprovals: new Map(),
@@ -259,6 +273,25 @@ export class CodexBackend implements AgentBackend {
       });
       session.unsubscribeRequest = client.onRequest((request) => {
         void this.handleServerRequest(session, client, request);
+      });
+      // The app-server is a separate process. If it dies mid-turn no further
+      // notification ever arrives, so without this the session would sit
+      // silent until the stall timeout and then report a successful empty
+      // turn.
+      session.unsubscribeError = client.onError((error) => {
+        if (session.closed) return;
+        dbg.agent(
+          'Codex transport failed session=%s error=%s',
+          session.sessionId,
+          errorMessage(error),
+        );
+        session.eventChannel.push({
+          type: 'error',
+          error: `Codex stopped responding: ${errorMessage(error)}`,
+        });
+        void this.cleanupSession(session.sessionId, session, {
+          flushRawDeltas: false,
+        });
       });
 
       const collaborationMode = await createCodexCollaborationMode(
@@ -784,6 +817,7 @@ export class CodexBackend implements AgentBackend {
       return;
     }
     this.clearIdleCompletionTimer(session);
+    updateThreadStatusTracking(session, notification);
 
     let rawMessageId: string;
     try {
@@ -971,6 +1005,8 @@ export class CodexBackend implements AgentBackend {
     session.unsubscribe = null;
     session.unsubscribeRequest?.();
     session.unsubscribeRequest = null;
+    session.unsubscribeError?.();
+    session.unsubscribeError = null;
     await Promise.allSettled(
       [...session.pendingApprovals.values()].map(async (pending) => {
         if (pending.type === 'mcp-tool-call') {
@@ -1031,6 +1067,9 @@ export class CodexBackend implements AgentBackend {
       return;
     }
 
+    const timeoutMs = session.threadActive
+      ? CODEX_ACTIVE_STALL_TIMEOUT_MS
+      : CODEX_IDLE_COMPLETION_TIMEOUT_MS;
     session.idleCompletionTimer = setTimeout(() => {
       session.idleCompletionTimer = null;
       if (
@@ -1047,6 +1086,13 @@ export class CodexBackend implements AgentBackend {
           await this.flushRawDeltaRows(session);
           if (session.closed || session.turnId === null) return;
 
+          dbg.agent(
+            'Completing Codex turn from idle fallback session=%s turn=%s threadActive=%s timeoutMs=%d',
+            session.sessionId,
+            session.turnId,
+            session.threadActive,
+            timeoutMs,
+          );
           session.turnId = null;
           session.eventChannel.push({
             type: 'complete',
@@ -1065,7 +1111,7 @@ export class CodexBackend implements AgentBackend {
           }
         }
       })();
-    }, CODEX_IDLE_COMPLETION_TIMEOUT_MS);
+    }, timeoutMs);
     session.idleCompletionTimer.unref?.();
   }
 
@@ -1407,6 +1453,17 @@ function trackInFlightMcpTool(
   } else {
     session.inFlightMcpTools.delete(server);
   }
+}
+
+function updateThreadStatusTracking(
+  session: CodexSessionState,
+  notification: CodexJsonRpcNotification,
+): void {
+  if (notification.method !== 'thread/status/changed') return;
+  const status = record(record(notification.params)?.status);
+  const type = stringOrNull(status?.type);
+  if (type === null) return;
+  session.threadActive = type === 'active';
 }
 
 function updateItemTracking(
