@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   AGENT_BACKEND_IDS,
+  AGENT_INSTALL_BACKENDS,
   BACKENDS,
   DEFAULT_MOBILE_PREVIEW_PROJECT_CONFIG,
   DEFAULT_WORK_ITEM_SUMMARY_SLOT,
+  getAgentBackendLabel,
   getInteractionModeOptions,
   isAiSkillSlotsSetting,
   isMobilePreviewProjectConfig,
@@ -12,6 +14,7 @@ import {
   isProjectModelPolicySetting,
   isPrReviewChatStepMeta,
   SETTINGS_DEFINITIONS,
+  SKILL_INSTALL_BACKENDS,
 } from './types';
 import type { AgentBackendType } from './agent-backend-types';
 
@@ -47,6 +50,27 @@ describe('BACKENDS registry', () => {
     expect(SETTINGS_DEFINITIONS.backends.defaultValue).toEqual({
       enabledBackends: [],
     });
+  });
+
+  it('offers skill installs for every backend, agent installs for a subset', () => {
+    // Skills are symlinked per backend by skill-management-service, whose
+    // SKILL_PATH_CONFIGS is a Record<AgentBackendType, …> — so every backend
+    // must be offered. Agent definitions only exist for a subset.
+    expect(SKILL_INSTALL_BACKENDS).toEqual(AGENT_BACKEND_IDS);
+    for (const backend of AGENT_INSTALL_BACKENDS) {
+      expect(AGENT_BACKEND_IDS).toContain(backend);
+    }
+    expect(AGENT_INSTALL_BACKENDS.length).toBeLessThanOrEqual(
+      SKILL_INSTALL_BACKENDS.length,
+    );
+  });
+
+  it('labels every backend, including ones asked for by id', () => {
+    for (const backend of AGENT_BACKEND_IDS) {
+      expect(getAgentBackendLabel(backend)).toBe(
+        BACKENDS.find((b) => b.id === backend)?.label,
+      );
+    }
   });
 
   it('gives every backend a label and a description for the pickers', () => {

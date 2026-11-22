@@ -9,9 +9,11 @@ import {
   disableAgent,
   executeLegacyAgentMigration,
   getAgentContent,
+  getAgentPathConfig,
   getAllManagedAgents,
   previewLegacyAgentMigration,
 } from './agent-management-service';
+import { AGENT_BACKEND_IDS, AGENT_INSTALL_BACKENDS } from '@shared/types';
 
 async function writeAgent(filePath: string, name: string): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
@@ -21,6 +23,23 @@ async function writeAgent(filePath: string, name: string): Promise<void> {
     'utf-8',
   );
 }
+
+describe('AGENT_INSTALL_BACKENDS', () => {
+  it('matches the backends this service actually has agent paths for', () => {
+    // The install UI offers exactly AGENT_INSTALL_BACKENDS. If agent paths are
+    // added here for a new backend without widening that constant, the
+    // checkbox never appears; if the constant is widened first, installs throw.
+    for (const backendType of AGENT_INSTALL_BACKENDS) {
+      expect(getAgentPathConfig(backendType).userAgentsDir).toBeTruthy();
+    }
+    for (const backendType of AGENT_BACKEND_IDS) {
+      if (AGENT_INSTALL_BACKENDS.includes(backendType)) continue;
+      expect(() => getAgentPathConfig(backendType)).toThrow(
+        'Agent management is not implemented',
+      );
+    }
+  });
+});
 
 describe('agent management safety', () => {
   it('rejects content reads outside known agent directories', async () => {

@@ -17,6 +17,7 @@ import type {
   UpdateSourceInstallParams,
 } from '@shared/source-management-types';
 import type { AgentBackendType } from '@shared/agent-backend-types';
+import { AGENT_INSTALL_BACKENDS } from '@shared/types';
 
 
 import { parseFrontmatter } from '../lib/skill-frontmatter';
@@ -970,7 +971,7 @@ function assertValidAgentInstallBackends(
   enabledBackends: InstallSourceItemsParams['items'][number]['enabledBackends'],
 ): void {
   for (const backendType of enabledBackends) {
-    if (backendType !== 'claude-code' && backendType !== 'opencode') {
+    if (!AGENT_INSTALL_BACKENDS.includes(backendType)) {
       throw new Error(
         `Agent management is not implemented for ${backendType}`,
       );

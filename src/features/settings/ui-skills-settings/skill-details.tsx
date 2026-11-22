@@ -2,6 +2,7 @@ import { BookOpen, Pencil, Trash2, Undo2, Wand2 } from 'lucide-react';
 import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { useSkillContent, useUpdateSkill } from '@/hooks/use-managed-skills';
 import type { AgentBackendType } from '@shared/agent-backend-types';
+import { getAgentBackendLabel } from '@shared/types';
 import { Button } from '@/common/ui/button';
 import { Chip } from '@/common/ui/chip';
 import clsx from 'clsx';
@@ -260,20 +261,12 @@ export function SkillDetails({
         </span>
         {Object.entries(skill.enabledBackends).map(([backend, enabled]) => {
           const backendType = backend as AgentBackendType;
-          const label =
-            {
-              'claude-code': 'Claude Code',
-              opencode: 'OpenCode',
-              codex: 'Codex',
-              copilot: 'GitHub Copilot',
-              vibe: 'Mistral Vibe',
-            } satisfies Record<AgentBackendType, string>;
           return (
             <Switch
               key={backend}
               checked={!!enabled}
               onChange={() => onToggleEnabled?.(skill, backendType)}
-              label={label[backendType]}
+              label={getAgentBackendLabel(backendType)}
               disabled={!skill.editable || !onToggleEnabled}
             />
           );

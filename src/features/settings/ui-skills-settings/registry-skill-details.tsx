@@ -6,6 +6,10 @@ import {
   useRegistrySkillContent,
 } from '@/hooks/use-managed-skills';
 import type { AgentBackendType } from '@shared/agent-backend-types';
+import {
+  getAgentBackendLabel,
+  SKILL_INSTALL_BACKENDS,
+} from '@shared/types';
 import { Button } from '@/common/ui/button';
 import { Checkbox } from '@/common/ui/checkbox';
 import { Chip } from '@/common/ui/chip';
@@ -39,7 +43,6 @@ export function RegistrySkillDetails({
   >({
     'claude-code': true,
     opencode: true,
-    codex: false,
   });
   const [justInstalled, setJustInstalled] = useState(false);
 
@@ -137,25 +140,21 @@ export function RegistrySkillDetails({
       </div>
 
       {/* ── Install footer ── */}
-      <div className="border-line-soft flex shrink-0 items-center gap-4 border-t bg-black/[0.12] px-5 py-3">
-        <Checkbox
-          checked={enabledBackends['claude-code'] ?? false}
-          onChange={(checked) =>
-            setEnabledBackends((prev) => ({ ...prev, 'claude-code': checked }))
-          }
-          label="Claude Code"
-          size="sm"
-        />
-        <Checkbox
-          checked={enabledBackends.opencode ?? false}
-          onChange={(checked) =>
-            setEnabledBackends((prev) => ({ ...prev, opencode: checked }))
-          }
-          label="OpenCode"
-          size="sm"
-        />
+      <div className="border-line-soft flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t bg-black/[0.12] px-5 py-3">
+        {SKILL_INSTALL_BACKENDS.map((backend) => (
+          <Checkbox
+            key={backend}
+            checked={enabledBackends[backend] ?? false}
+            onChange={(checked) =>
+              setEnabledBackends((prev) => ({ ...prev, [backend]: checked }))
+            }
+            label={getAgentBackendLabel(backend)}
+            size="sm"
+          />
+        ))}
         <div className="flex-1" />
         <Button
+          className="shrink-0"
           type="button"
           onClick={handleInstall}
           disabled={

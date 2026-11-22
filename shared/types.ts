@@ -1290,6 +1290,28 @@ export const AGENT_BACKEND_IDS: AgentBackendType[] = BACKENDS.map((b) => b.id);
 
 const VALID_BACKENDS: AgentBackendType[] = AGENT_BACKEND_IDS;
 
+/** Display label for a backend id. Falls back to the raw id if unknown. */
+export function getAgentBackendLabel(backendType: AgentBackendType): string {
+  return BACKENDS.find((b) => b.id === backendType)?.label ?? backendType;
+}
+
+/**
+ * Backends whose skill directories Jean-Claude can manage (symlink in/out).
+ * Every registered backend has a skill path config in
+ * `skill-management-service`, so this is the full backend list.
+ */
+export const SKILL_INSTALL_BACKENDS: readonly AgentBackendType[] =
+  AGENT_BACKEND_IDS;
+
+/**
+ * Backends whose *agent definitions* Jean-Claude can install. Narrower than
+ * {@link SKILL_INSTALL_BACKENDS} — see `agent-management-service`.
+ */
+export const AGENT_INSTALL_BACKENDS: readonly AgentBackendType[] = [
+  'claude-code',
+  'opencode',
+];
+
 function isCompletionSetting(v: unknown): v is CompletionSetting {
   if (!v || typeof v !== 'object') return false;
   const obj = v as Record<string, unknown>;

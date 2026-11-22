@@ -10,6 +10,11 @@ import {
   useLegacySkillMigrationPreview,
 } from '@/hooks/use-managed-skills';
 import { Button } from '@/common/ui/button';
+import type { AgentBackendType } from '@shared/agent-backend-types';
+import {
+  getAgentBackendLabel,
+  SKILL_INSTALL_BACKENDS,
+} from '@shared/types';
 import { Checkbox } from '@/common/ui/checkbox';
 import { Chip } from '@/common/ui/chip';
 import { IconButton } from '@/common/ui/icon-button';
@@ -17,9 +22,7 @@ import { useToastStore } from '@/stores/toasts';
 
 
 
-function backendLabel(backendType: string): string {
-  return backendType === 'claude-code' ? 'Claude Code' : 'OpenCode';
-}
+const backendLabel = getAgentBackendLabel;
 
 function StatusBadge({
   status,
@@ -126,12 +129,12 @@ export function LegacySkillMigrationDialog({
   }, [addToast, previewMutateAsync]);
 
   const groupedItems = useMemo(() => {
-    return {
-      'claude-code': previewItems.filter(
-        (item) => item.backendType === 'claude-code',
-      ),
-      opencode: previewItems.filter((item) => item.backendType === 'opencode'),
-    } as const;
+    return Object.fromEntries(
+      SKILL_INSTALL_BACKENDS.map((backendType) => [
+        backendType,
+        previewItems.filter((item) => item.backendType === backendType),
+      ]),
+    ) as Record<AgentBackendType, LegacySkillMigrationPreviewItem[]>;
   }, [previewItems]);
 
   const migratableIds = useMemo(
@@ -289,7 +292,7 @@ export function LegacySkillMigrationDialog({
                 )}
               </div>
 
-              {(['claude-code', 'opencode'] as const).map((backendType) => {
+              {SKILL_INSTALL_BACKENDS.map((backendType) => {
                 const items = groupedItems[backendType];
                 if (items.length === 0) return null;
 

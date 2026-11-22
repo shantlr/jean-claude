@@ -15,6 +15,10 @@ import {
   useUpdateSkill,
 } from '@/hooks/use-managed-skills';
 import type { AgentBackendType } from '@shared/agent-backend-types';
+import {
+  getAgentBackendLabel,
+  SKILL_INSTALL_BACKENDS,
+} from '@shared/types';
 import { Button } from '@/common/ui/button';
 import { Checkbox } from '@/common/ui/checkbox';
 import { IconButton } from '@/common/ui/icon-button';
@@ -316,7 +320,7 @@ export function SkillEditor({
         {!isEditing && (
           <div className="flex items-center gap-3">
             <span className="text-ink-2 text-sm font-medium">Backends</span>
-            {(['claude-code', 'opencode'] as AgentBackendType[]).map(
+            {SKILL_INSTALL_BACKENDS.map(
               (backend) => (
                 <Checkbox
                   key={backend}
@@ -329,7 +333,7 @@ export function SkillEditor({
                     );
                     markChanged();
                   }}
-                  label={backend === 'claude-code' ? 'Claude Code' : 'OpenCode'}
+                  label={getAgentBackendLabel(backend)}
                   size="sm"
                 />
               ),

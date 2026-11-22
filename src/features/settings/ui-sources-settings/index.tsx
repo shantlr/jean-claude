@@ -30,6 +30,12 @@ import {
   useUpdateSourceInstall,
 } from '@/hooks/use-sources';
 import type { AgentBackendType } from '@shared/agent-backend-types';
+import {
+  AGENT_BACKEND_IDS,
+  AGENT_INSTALL_BACKENDS,
+  getAgentBackendLabel,
+  SKILL_INSTALL_BACKENDS,
+} from '@shared/types';
 import { Button } from '@/common/ui/button';
 import { Checkbox } from '@/common/ui/checkbox';
 import { Chip } from '@/common/ui/chip';
@@ -45,10 +51,42 @@ type SourceItemSelection = {
   enabledBackends: Record<AgentBackendType, boolean>;
 };
 
-const BACKENDS: Array<{ type: AgentBackendType; label: string }> = [
-  { type: 'claude-code', label: 'Claude Code' },
-  { type: 'opencode', label: 'OpenCode' },
+/**
+ * Backends offered per item kind. Skills can be symlinked into every backend
+ * Jean-Claude knows about (Claude Code, OpenCode, Codex, Copilot, Mistral
+ * Vibe); agent definitions are only implemented for a subset.
+ */
+const BACKENDS_BY_KIND: Record<
+  SourceItemKind,
+  Array<{ type: AgentBackendType; label: string }>
+> = {
+  skill: SKILL_INSTALL_BACKENDS.map((type) => ({
+    type,
+    label: getAgentBackendLabel(type),
+  })),
+  agent: AGENT_INSTALL_BACKENDS.map((type) => ({
+    type,
+    label: getAgentBackendLabel(type),
+  })),
+};
+
+/** Backends pre-checked when an item is selected for install. */
+const DEFAULT_INSTALL_BACKENDS: AgentBackendType[] = [
+  'claude-code',
+  'opencode',
 ];
+
+function buildDefaultSelection(item: SourceItemView): SourceItemSelection {
+  const enabledBackends = Object.fromEntries(
+    AGENT_BACKEND_IDS.map((type) => [
+      type,
+      BACKENDS_BY_KIND[item.kind].some((backend) => backend.type === type) &&
+        DEFAULT_INSTALL_BACKENDS.includes(type),
+    ]),
+  ) as Record<AgentBackendType, boolean>;
+
+  return { targetName: item.detectedName, enabledBackends };
+}
 
 function shortCommit(commit: string): string {
   return commit ? commit.slice(0, 7) : 'unknown';
@@ -330,16 +368,7 @@ function SourceItemSection({
                       onSelectionChange(
                         item,
                         checked
-                          ? {
-                              targetName: item.detectedName,
-                              enabledBackends: {
-                                'claude-code': true,
-                                opencode: true,
-                                codex: false,
-                                copilot: false,
-                                vibe: false,
-                              },
-                            }
+                          ? buildDefaultSelection(item)
                           : null,
                       )
                     }
@@ -384,7 +413,7 @@ function SourceItemSection({
                       error={!!error}
                     />
                     <div className="flex flex-wrap items-center gap-3">
-                      {BACKENDS.map((backend) => (
+                      {BACKENDS_BY_KIND[item.kind].map((backend) => (
                         <Checkbox
                           key={backend.type}
                           size="sm"
@@ -527,9 +556,9 @@ function SourceDetail({ source }: { source: SourceView }) {
         sourceId: source.id,
         sourceItemId: item.id,
         targetName: selection.targetName.trim(),
-        enabledBackends: BACKENDS.filter(
-          (backend) => selection.enabledBackends[backend.type],
-        ).map((backend) => backend.type),
+        enabledBackends: BACKENDS_BY_KIND[item.kind]
+          .filter((backend) => selection.enabledBackends[backend.type])
+          .map((backend) => backend.type),
       };
     });
 
