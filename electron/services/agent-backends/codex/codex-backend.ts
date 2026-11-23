@@ -23,6 +23,7 @@ import type { ResolvedPermissionRule } from '@shared/permission-types';
 import {
   codexMcpElicitationContentFromAnswers,
   createCodexNormalizationContext,
+  getCodexTurnUsage,
   normalizeCodexMcpElicitation,
   normalizeCodexNotification,
   normalizeCodexQuestionRequest,
@@ -233,8 +234,6 @@ export class CodexBackend implements AgentBackend {
       ...(config.permissionRules ?? []),
       ...session.persistedPermissionRules,
     ];
-    session.normalizationCtx.model =
-      config.model === 'default' ? undefined : config.model;
     this.sessions.set(sessionKey, session);
 
     try {
@@ -298,6 +297,11 @@ export class CodexBackend implements AgentBackend {
         client,
         config,
       );
+      const turnModel = collaborationMode.settings.model;
+      session.normalizationCtx.model =
+        turnModel === 'default'
+          ? stringOrNull(record(threadResult)?.model) ?? undefined
+          : turnModel;
       const turnResult = await client.request('turn/start', {
         threadId: session.threadId,
         input: partsToCodexInput(parts),
@@ -853,14 +857,24 @@ export class CodexBackend implements AgentBackend {
 
       if (event.type === 'entry') {
         session.eventChannel.push({ ...event, rawMessageId });
-      } else {
-        session.eventChannel.push(event as AgentEvent);
-      }
-
-      if (event.type === 'complete') {
+      } else if (event.type === 'complete') {
+        const usage = event.result.usage ?? getCodexTurnUsage(
+          session.normalizationCtx,
+          session.turnId ?? turnIdFromNotification(notification),
+        );
+        session.eventChannel.push({
+          ...event,
+          result: {
+            ...event.result,
+            model: event.result.model ?? session.normalizationCtx.model,
+            ...(usage && { usage }),
+          },
+        });
         session.turnId = null;
         await this.cleanupSession(session.sessionId, session);
         return;
+      } else {
+        session.eventChannel.push(event as AgentEvent);
       }
     }
 
@@ -1081,10 +1095,35 @@ export class CodexBackend implements AgentBackend {
         return;
       }
 
+      const pendingNotifications = session.processing;
+      const deferToNotifications = () => {
+        if (session.processing === pendingNotifications) return false;
+        void session.processing.then(() =>
+          this.scheduleIdleCompletionIfNeeded(session),
+        );
+        return true;
+      };
+
       void (async () => {
         try {
+          await pendingNotifications;
+          if (
+            session.closed ||
+            session.idleCompletionTimer !== null ||
+            deferToNotifications()
+          ) {
+            return;
+          }
           await this.flushRawDeltaRows(session);
-          if (session.closed || session.turnId === null) return;
+          if (
+            session.closed ||
+            session.turnId === null ||
+            deferToNotifications() ||
+            session.pendingItemIds.size > 0 ||
+            session.pendingQuestions.size > 0
+          ) {
+            return;
+          }
 
           dbg.agent(
             'Completing Codex turn from idle fallback session=%s turn=%s threadActive=%s timeoutMs=%d',
@@ -1093,10 +1132,18 @@ export class CodexBackend implements AgentBackend {
             session.threadActive,
             timeoutMs,
           );
+          const usage = getCodexTurnUsage(
+            session.normalizationCtx,
+            session.turnId,
+          );
           session.turnId = null;
           session.eventChannel.push({
             type: 'complete',
-            result: { isError: false, model: session.normalizationCtx.model },
+            result: {
+              isError: false,
+              model: session.normalizationCtx.model,
+              ...(usage && { usage }),
+            },
           });
           await this.cleanupSession(session.sessionId, session);
         } catch (error) {
@@ -1429,6 +1476,7 @@ function requiresSessionScope(method: string): boolean {
   return (
     method.startsWith('item/') ||
     method === 'turn/completed' ||
+    method === 'thread/tokenUsage/updated' ||
     method === 'thread/status/changed'
   );
 }

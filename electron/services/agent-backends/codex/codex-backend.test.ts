@@ -1553,25 +1553,71 @@ describe('CodexBackend', () => {
     await expect(backend.stop(session.sessionId)).resolves.toBeUndefined();
   });
 
-  it('completes when Codex reports the thread idle', async () => {
-    const { backend, emitNotification, unsubscribe } = createBackend();
-    const session = await backend.start(createConfig(), [
-      { type: 'text', text: 'Hello' },
-    ]);
-    const iterator = session.events[Symbol.asyncIterator]();
-    await iterator.next();
+  it.each(['turn/completed', 'thread/status/changed'])(
+    'reports per-turn Codex usage when completing via %s',
+    async (method) => {
+      const { backend, emitNotification, unsubscribe } = createBackend({
+        modelListResult: { data: [{ id: 'gpt-6.2-sol', isDefault: true }] },
+      });
+      const session = await backend.start(createConfig(), [
+        { type: 'text', text: 'Hello' },
+      ]);
+      const iterator = session.events[Symbol.asyncIterator]();
+      await iterator.next();
 
-    emitNotification({
-      method: 'thread/status/changed',
-      params: { threadId: 'thread-1', status: { type: 'idle' } },
-    });
+      for (const [total, last] of [
+        [[140, 110, 0, 7], [40, 30, 0, 2]],
+        [[200, 150, 10, 10], [60, 40, 10, 3]],
+      ]) {
+        const snapshot = ([
+          inputTokens,
+          cachedInputTokens,
+          cacheWriteInputTokens,
+          outputTokens,
+        ]: number[]) => ({
+          inputTokens,
+          cachedInputTokens,
+          cacheWriteInputTokens,
+          outputTokens,
+        });
+        emitNotification({
+          method: 'thread/tokenUsage/updated',
+          params: {
+            threadId: 'thread-1',
+            turnId: 'turn-1',
+            tokenUsage: { total: snapshot(total), last: snapshot(last) },
+          },
+        });
+      }
+      emitNotification({
+        method,
+        params: {
+          threadId: 'thread-1',
+          ...(method === 'turn/completed'
+            ? { turn: { id: 'turn-1' } }
+            : { status: { type: 'idle' } }),
+        },
+      });
 
-    await expect(iterator.next()).resolves.toMatchObject({
-      value: { type: 'complete', result: { isError: false } },
-    });
-    await expect(iterator.next()).resolves.toMatchObject({ done: true });
-    expect(unsubscribe).toHaveBeenCalledOnce();
-  });
+      await expect(iterator.next()).resolves.toMatchObject({
+        value: {
+          type: 'complete',
+          result: {
+            isError: false,
+            model: 'gpt-6.2-sol',
+            usage: {
+              inputTokens: 20,
+              outputTokens: 5,
+              cacheReadTokens: 70,
+              cacheCreationTokens: 10,
+            },
+          },
+        },
+      });
+      await expect(iterator.next()).resolves.toMatchObject({ done: true });
+      expect(unsubscribe).toHaveBeenCalledOnce();
+    },
+  );
 
   it('ignores unscoped thread idle notifications', async () => {
     const { backend, emitNotification } = createBackend();
@@ -1591,9 +1637,24 @@ describe('CodexBackend', () => {
     await expect(iterator.next()).resolves.toMatchObject({ done: true });
   });
 
-  it('completes after idle timeout when all Codex items completed', async () => {
+  it('includes a usage update received while idle completion flushes output', async () => {
     vi.useFakeTimers();
-    const { backend, emitNotification, unsubscribe } = createBackend();
+    let resolveUsage!: (id: string) => void;
+    const usagePersisted = new Promise<string>((resolve) => {
+      resolveUsage = resolve;
+    });
+    let resolveDelta!: () => void;
+    const deltaFlushed = new Promise<void>((resolve) => {
+      resolveDelta = resolve;
+    });
+    const updateRaw = vi.fn(() => deltaFlushed);
+    const { backend, emitNotification, unsubscribe } = createBackend({
+      updateRaw,
+      persistRaw: async ({ rawData }) =>
+        (rawData as { method?: string }).method === 'thread/tokenUsage/updated'
+          ? usagePersisted
+          : 'raw-id',
+    });
     const session = await backend.start(createConfig(), [
       { type: 'text', text: 'Hello' },
     ]);
@@ -1601,29 +1662,44 @@ describe('CodexBackend', () => {
     await iterator.next();
 
     emitNotification({
-      method: 'item/started',
-      params: {
-        threadId: 'thread-1',
-        turnId: 'turn-1',
-        item: { id: 'cmd-1', type: 'commandExecution', command: 'true' },
-      },
-    });
-    await iterator.next();
-    emitNotification({
       method: 'item/completed',
       params: {
         threadId: 'thread-1',
         turnId: 'turn-1',
-        item: { id: 'cmd-1', type: 'commandExecution', command: 'true' },
+        item: { id: 'msg-1', type: 'message', role: 'assistant' },
       },
     });
     await iterator.next();
+    for (const delta of ['Hello', ' world']) {
+      emitNotification({
+        method: 'item/agentMessage/delta',
+        params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'msg-1', delta },
+      });
+      await iterator.next();
+    }
 
     const complete = iterator.next();
     await vi.advanceTimersByTimeAsync(60_000);
+    expect(updateRaw).toHaveBeenCalled();
+    const usage = { inputTokens: 10, outputTokens: 5 };
+    emitNotification({
+      method: 'thread/tokenUsage/updated',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        tokenUsage: { total: usage, last: usage },
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    resolveDelta();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unsubscribe).not.toHaveBeenCalled();
+
+    resolveUsage('raw-usage');
+    await vi.advanceTimersByTimeAsync(60_000);
 
     await expect(complete).resolves.toMatchObject({
-      value: { type: 'complete', result: { isError: false } },
+      value: { type: 'complete', result: { isError: false, usage } },
     });
     await expect(iterator.next()).resolves.toMatchObject({ done: true });
     expect(unsubscribe).toHaveBeenCalledOnce();
