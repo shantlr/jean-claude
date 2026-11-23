@@ -616,23 +616,53 @@ describe('Eurecia timesheet form protocol', () => {
     });
   });
 
-  it('reads visible axis labels from unit-based runtime table rows', () => {
+  it('counts disabled quarter-day durations on a read-only sheet', () => {
+    const html = groupedEditorHtml({
+      controls: Array.from({ length: 4 }, (_, rowIndex) => `
+        <input name="${rowFieldName('fullDay', rowIndex)}" type="hidden" value="false">
+        <input name="${rowFieldName('daysWorked', rowIndex)}" disabled value="0.25">
+      `),
+      dates: [{ rowIndex: 0, value: '05/01/2026' }],
+    });
+    const pageUrl = 'https://tenant.example/eurecia/timesheet/Open.do';
+    const { rows } = parseTimesheetEditorModel({
+      html,
+      pageUrl,
+      axisLabels: { axis1: 'One', axis2: 'Two', axis3: 'Three' },
+    });
+
+    expect(rows.map(({ date, fraction }) => ({ date, fraction }))).toEqual(
+      Array.from({ length: 4 }, () => ({ date: '2026-01-05', fraction: 0.25 })),
+    );
+    expect(parseTimesheetForm({ html, pageUrl }).fields).not.toContainEqual(
+      expect.objectContaining({ name: rowFieldName('daysWorked', 0) }),
+    );
+  });
+
+  it.each([
+    [10, 'Junior & Cie', undefined],
+    [10, 'Jour Férié', 'holiday'],
+    [10, 'ABSENCE CONSULTANT', 'absence'],
+    [11, 'Junior & Cie', undefined],
+    [11, 'Jour Férié', 'holiday'],
+    [11, 'ABSENCE CONSULTANT', 'absence'],
+  ])('reads %i-column activity rows and classifies %s', (cellCount, label, reason) => {
     const html = `<html><body>
       <form action="/eurecia/timesheet/Open.do" method="post">
         <table class="ibody">
           <tbody>
             <tr class="editing">
-              <td>Nouveau</td>
+              ${cellCount === 11 ? '<td>Nouveau</td>' : ''}
               <td>Lundi (1.0j)</td>
               <td><span id="dateActivite_0">20/07/2026</span></td>
               <td></td>
               <td>
-                <input name="${rowFieldName('fullDay')}" value="true">
+                <input name="${rowFieldName('fullDay')}" value="false">
                 <input name="${rowFieldName('generatedItem')}" value="true">
-                <input id="daysWorked_0" name="${rowFieldName('daysWorked')}" value="1">
+                <input id="daysWorked_0" name="${rowFieldName('daysWorked')}" value="${reason ? 1 : 0.25}" disabled>
               </td>
               <td></td>
-              <td>[OES][Projet] - Canaux directs - New APP</td>
+              <td><input type="hidden" value="project-id">${label}</td>
               <td>OUIGO Espana</td>
               <td>Developpement</td>
               <td><textarea name="${rowFieldName('comment')}"></textarea></td>
@@ -643,16 +673,24 @@ describe('Eurecia timesheet form protocol', () => {
       </form>
     </body></html>`;
 
-    expect(
-      parseTimesheetEditorModel({
-        html,
-        pageUrl: 'https://tenant.example/eurecia/timesheet/Open.do',
-        axisLabels: { axis1: 'Project', axis2: 'Activity', axis3: 'Role' },
-      }).rows[0],
-    ).toMatchObject({
-      axis1Id: '[OES][Projet] - Canaux directs - New APP',
+    const { rows: [row] } = parseTimesheetEditorModel({
+      html,
+      pageUrl: 'https://tenant.example/eurecia/timesheet/Open.do',
+      axisLabels: { axis1: 'Project', axis2: 'Activity', axis3: 'Role' },
+    });
+    expect(row).toMatchObject({
+      fraction: reason ? 1 : 0.25,
+      axis1Id: label,
       axis2Id: 'OUIGO Espana',
       axis3Id: 'Developpement',
+    });
+    expect(row.nonWorkReason).toBe(reason);
+    expect(row.projectLabelDiagnostic).toEqual({
+      selectedLabel: '',
+      visibleLabel: label,
+      projectControl: null,
+      cellCount,
+      markerCells: reason ? [{ column: cellCount - 4, marker: reason }] : [],
     });
   });
 

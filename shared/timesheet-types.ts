@@ -71,6 +71,14 @@ export type TimesheetRemoteRow = Omit<TimesheetEntryValues, 'fraction'> & {
   date: string;
   fraction: TimesheetDayFraction | 0;
   occupied: boolean;
+  nonWorkReason?: 'holiday' | 'absence';
+  projectLabelDiagnostic?: {
+    selectedLabel: string;
+    visibleLabel: string;
+    projectControl: string | null;
+    cellCount: number;
+    markerCells: Array<{ column: number; marker: 'holiday' | 'absence' }>;
+  };
 };
 
 export type TimesheetEditorModel = {

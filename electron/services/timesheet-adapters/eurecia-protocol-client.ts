@@ -161,9 +161,11 @@ function appendSelectValues({
 export function parseTimesheetForm({
   html,
   pageUrl,
+  readDisabledDurations = false,
 }: {
   html: string;
   pageUrl: string;
+  readDisabledDurations?: boolean;
 }): EureciaTimesheetForm {
   const $ = load(html);
   const form = $('form[action*="timesheet/Open.do"]').first();
@@ -194,8 +196,11 @@ export function parseTimesheetForm({
           !firstLegend.find('*').toArray().includes(element)
         );
       });
-    if (!name || control.attr('disabled') !== undefined || disabledByFieldset) {
-      return;
+    if (!name) return;
+    if (control.attr('disabled') !== undefined || disabledByFieldset) {
+      // Read-only sheets still display saved durations in disabled controls.
+      const column = readDisabledDurations ? decodeRowControlName(name)?.column : undefined;
+      if (column !== 'fullDay' && !column?.startsWith('daysWorked')) return;
     }
 
     if (element.tagName === 'select') {
@@ -506,15 +511,15 @@ function readVisibleAxisCells({
   $: ReturnType<typeof load>;
   rowIndex: number;
 }) {
-  const row = $(`#dateActivite_${rowIndex}`).closest('tr');
-  if (row.length === 0) return [];
-  return row
-    .children('td')
-    .slice(6, 9)
+  const cells = $(`#dateActivite_${rowIndex}`).closest('tr').children('td');
+  // Validated sheets can omit the leading action cell.
+  const firstAxisCell = cells.length === 10 ? 5 : 6;
+  return cells
+    .slice(firstAxisCell, firstAxisCell + 3)
     .map((_index, cell) =>
       // Editable cells render a <select>; their text is the concatenation of
       // every option label, which must never be mistaken for a selected value.
-      $(cell).find('select, input, textarea').length > 0
+      $(cell).find('select, input:not([type="hidden"]), textarea').length > 0
         ? ''
         : $(cell).text().replace(/\s+/g, ' ').trim(),
     )
@@ -555,6 +560,14 @@ function readInlineAxisOptions($: ReturnType<typeof load>) {
   return options;
 }
 
+function normalizeProjectLabel(label: string) {
+  return label.normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 export function parseTimesheetEditorModel({
   html,
   pageUrl,
@@ -565,7 +578,7 @@ export function parseTimesheetEditorModel({
   axisLabels: TimesheetAxisLabels;
 }): TimesheetEditorModel {
   const $ = load(html);
-  const form = parseTimesheetForm({ html, pageUrl });
+  const form = parseTimesheetForm({ html, pageUrl, readDisabledDurations: true });
   const controlsByRow = new Map<
     number,
     Partial<Record<EureciaRowColumn, string[]>>
@@ -585,8 +598,14 @@ export function parseTimesheetEditorModel({
       if (!controlsByRow.has(rowIndex)) controlsByRow.set(rowIndex, {});
     }
   });
+  const projectLabels = new Map<number, { selected: string; visible: string }>();
   controlsByRow.forEach((controls, rowIndex) => {
     const visibleAxisCells = readVisibleAxisCells({ $, rowIndex });
+    const project = $(`#imputationStructureId1_${rowIndex}`).first();
+    projectLabels.set(rowIndex, {
+      selected: project.find('option:selected').first().text().trim(),
+      visible: visibleAxisCells[0] ?? '',
+    });
     ([1, 2, 3] as const).forEach((axis) => {
       const column = `imputationStructureId${axis}` as EureciaRowColumn;
       if (controls[column]?.some((value) => value.trim())) return;
@@ -648,10 +667,36 @@ export function parseTimesheetEditorModel({
         axis3Id: controls.imputationStructureId3?.at(-1) ?? '',
         comment: controls.comment?.at(-1) ?? '',
       };
+      const labels = projectLabels.get(rowIndex);
+      const projectLabel = normalizeProjectLabel(labels?.selected || labels?.visible || '');
+      const nonWorkReason = projectLabel === 'jour ferie'
+        ? 'holiday' as const
+        : projectLabel === 'absence consultant' ? 'absence' as const : undefined;
+      const project = $(`#imputationStructureId1_${rowIndex}`).first();
+      const cells = (dateElement.length ? dateElement : project).closest('tr').children('td');
+      const markerCells = cells.toArray().flatMap((cell, column) => {
+          const visibleCell = $(cell).clone();
+          visibleCell.find('select, textarea, script, style').remove();
+          const text = normalizeProjectLabel(visibleCell.text());
+          const matches: Array<{ column: number; marker: 'holiday' | 'absence' }> = [];
+          if (text.includes('jour ferie')) matches.push({ column: column + 1, marker: 'holiday' });
+          if (text.includes('absence consultant')) matches.push({ column: column + 1, marker: 'absence' });
+          return matches;
+        });
       const row = {
         rowIndex,
         date,
         ...rowControls,
+        ...(nonWorkReason ? { nonWorkReason } : {}),
+        ...(cells.length || labels?.selected ? {
+          projectLabelDiagnostic: {
+            selectedLabel: labels?.selected.slice(0, 160) ?? '',
+            visibleLabel: labels?.visible.slice(0, 160) ?? '',
+            projectControl: project.prop('tagName') ?? null,
+            cellCount: cells.length,
+            markerCells,
+          },
+        } : {}),
       };
       return [{ ...row, occupied: isTimesheetRemoteRowOccupied(row) }];
     });

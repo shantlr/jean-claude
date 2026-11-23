@@ -37,6 +37,7 @@ import {
   useTimesheetSheet,
   useTimesheetSheets,
 } from '@/hooks/use-timesheets';
+import { api } from '@/lib/api';
 import { Modal } from '@/common/ui/modal';
 import { useToastStore } from '@/stores/toasts';
 
@@ -1639,7 +1640,7 @@ export function EureciaSyncDialog({
               selectSheet(sheetId);
               setStage('editor');
             }}
-            onRetry={() => sheets.refetch()}
+            onRefresh={sheets.refetch}
           />
         ) : (
           <EditorStage
@@ -1781,6 +1782,163 @@ export function EureciaSyncDialog({
   );
 }
 
+function WorkedDaysReport({
+  disabled,
+  onRefresh,
+}: {
+  disabled: boolean;
+  onRefresh: ReturnType<typeof useTimesheetSheets>['refetch'];
+}) {
+  const activeRun = useRef<AbortController | null>(null);
+  const [pending, setPending] = useState(false);
+  const [report, setReport] = useState<{
+    year: number;
+    total: number;
+    breakdown: Array<{
+      sheet: TimesheetSheetSummary;
+      total: number;
+      diagnosticRows: Array<Pick<TimesheetRemoteRow, 'rowIndex' | 'date' | 'fraction' | 'nonWorkReason' | 'projectLabelDiagnostic'>>;
+    }>;
+  } | null>(null);
+  const [error, setError] = useState('');
+  const addToast = useToastStore((state) => state.addToast);
+
+  useEffect(() => () => activeRun.current?.abort(), []);
+
+  async function calculate() {
+    if (activeRun.current) return;
+    const run = new AbortController();
+    activeRun.current = run;
+    setPending(true);
+    setReport(null);
+    setError('');
+
+    try {
+      const today = new Date();
+      const year = today.getFullYear();
+      const start = `${year}-01-01`;
+      const end = `${year}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      const { data: sheets } = await onRefresh({ throwOnError: true });
+      const uniqueSheets = new Map(sheets?.map((sheet) => [sheet.id, sheet]));
+      const breakdown = [];
+
+      for (const sheet of uniqueSheets.values()) {
+        if (run.signal.aborted) return;
+        if (sheet.end < start || sheet.start > end) continue;
+        const { rows } = await api.timesheets.inspectSheet({
+          provider: 'eurecia',
+          sheetId: sheet.id,
+          navigationUrl: sheet.navigationUrl,
+        });
+        const diagnosticRows = rows
+          .filter((row) => row.date >= start && row.date <= end)
+          .map(({ rowIndex, date, fraction, nonWorkReason, projectLabelDiagnostic }) => ({
+            rowIndex,
+            date,
+            fraction,
+            nonWorkReason,
+            projectLabelDiagnostic,
+          }));
+        const total = diagnosticRows.reduce(
+          (sum, row) => sum + (row.nonWorkReason ? 0 : row.fraction),
+          0,
+        );
+        breakdown.push({ sheet, total, diagnosticRows });
+      }
+      if (run.signal.aborted) return;
+      breakdown.sort((left, right) => left.sheet.start.localeCompare(right.sheet.start));
+      const total = breakdown.reduce((sum, item) => sum + item.total, 0);
+      setReport({ year, total, breakdown });
+    } catch (error) {
+      if (!run.signal.aborted) setError(getErrorMessage(error));
+    } finally {
+      activeRun.current = null;
+      if (!run.signal.aborted) setPending(false);
+    }
+  }
+
+  async function copyReportText(text: string, message: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      addToast({ type: 'success', message });
+    } catch (error) {
+      addToast({ type: 'error', message: getErrorMessage(error) });
+    }
+  }
+
+  return (
+    <div className="border-line mb-4 flex flex-wrap items-center gap-3 rounded-lg border p-3">
+      <button
+        type="button"
+        disabled={disabled || pending}
+        onClick={() => void calculate()}
+        className="border-line text-ink-1 rounded-lg border px-3 py-2 text-sm font-semibold disabled:opacity-40"
+      >
+        {pending ? 'Calculating worked days…' : 'Calculate worked days this year'}
+      </button>
+      {report && (
+        <>
+          <span role="status" className="text-ink-0 text-sm">
+            {report.year} year to date · {formatDayCount(report.total)} recorded
+          </span>
+          <button type="button" onClick={() => void copyReportText(String(report.total), 'Worked-day total copied.')} className="text-status-azure text-sm">
+            Copy total
+          </button>
+          <details className="w-full text-sm">
+            <summary className="text-status-azure cursor-pointer">
+              View breakdown by sheet ({report.breakdown.length})
+            </summary>
+            {report.breakdown.length > 0 && (
+              <div className="mt-2 max-h-64 overflow-auto">
+                <table className="w-full text-left">
+                  <thead className="text-ink-3">
+                    <tr>
+                      <th scope="col" className="py-1 pr-3">Sheet</th>
+                      <th scope="col" className="py-1 pr-3">Dates</th>
+                      <th scope="col" className="py-1 text-right">Recorded</th>
+                      <th scope="col" className="sr-only">Diagnostics</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.breakdown.map(({ sheet, total, diagnosticRows }) => (
+                      <tr key={sheet.id} className="border-line-soft border-t">
+                        <td className="py-1 pr-3">{sheet.description || 'Untitled sheet'}</td>
+                        <td className="text-ink-3 py-1 pr-3">
+                          {formatDate(sheet.start)} – {formatDate(sheet.end)}
+                        </td>
+                        <td className="py-1 text-right tabular-nums">{formatDayCount(total)}</td>
+                        <td className="py-1 pl-3 text-right">
+                          <button
+                            type="button"
+                            aria-label={`Copy diagnostics for ${sheet.description || formatDate(sheet.start)}`}
+                            className="text-status-azure"
+                            onClick={() => void copyReportText(
+                              JSON.stringify({
+                                format: 'Eurecia worked-day diagnostics v1',
+                                sheet: { start: sheet.start, end: sheet.end, status: sheet.status },
+                                total,
+                                rows: diagnosticRows,
+                              }, null, 2),
+                              'Sheet diagnostics copied.',
+                            )}
+                          >
+                            Copy diagnostics
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </details>
+        </>
+      )}
+      {error && <StatusMessage tone="error" announce>{error}</StatusMessage>}
+    </div>
+  );
+}
+
 function SheetStage({
   sheets,
   isLoading,
@@ -1789,7 +1947,7 @@ function SheetStage({
   range,
   selectedSheetId,
   onSelect,
-  onRetry,
+  onRefresh,
 }: {
   sheets: TimesheetSheetSummary[];
   isLoading: boolean;
@@ -1798,7 +1956,7 @@ function SheetStage({
   range: { start: string; end: string };
   selectedSheetId: string | null;
   onSelect: (id: string) => void;
-  onRetry: () => void;
+  onRefresh: ReturnType<typeof useTimesheetSheets>['refetch'];
 }) {
   const orderedSheets = useMemo(
     () =>
@@ -1812,7 +1970,7 @@ function SheetStage({
   );
 
   if (isLoading) return <div className="text-ink-3 py-16 text-center text-sm" role="status" aria-live="polite">Loading Eurecia sheets...</div>;
-  if (error) return <div className="space-y-3"><StatusMessage tone="error" announce>{getErrorMessage(error)}</StatusMessage><button type="button" onClick={onRetry} className="border-line rounded-lg border px-3 py-2 text-sm">Retry</button></div>;
+  if (error) return <div className="space-y-3"><StatusMessage tone="error" announce>{getErrorMessage(error)}</StatusMessage><button type="button" onClick={() => void onRefresh()} className="border-line rounded-lg border px-3 py-2 text-sm">Retry</button></div>;
 
   return (
     <div>
@@ -1822,11 +1980,12 @@ function SheetStage({
           <h3 className="text-ink-0 mt-1 text-xl font-semibold">Select target sheet</h3>
           <p className="text-ink-3 mt-1 text-xs">Current Work Activity week: {formatDate(range.start.slice(0, 10))} - {formatInclusiveEnd(range.end)}</p>
         </div>
-        <button type="button" disabled={isFetching} aria-busy={isFetching} onClick={onRetry} className="border-line text-ink-1 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
+        <button type="button" disabled={isFetching} aria-busy={isFetching} onClick={() => void onRefresh()} className="border-line text-ink-1 inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40">
           {isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           {isFetching ? 'Refreshing sheets...' : 'Refresh sheets'}
         </button>
       </div>
+      <WorkedDaysReport disabled={isFetching} onRefresh={onRefresh} />
       {sheets.length === 0 ? <StatusMessage>No sheets returned by Eurecia.</StatusMessage> : (
         <fieldset className="border-line overflow-hidden rounded-lg border">
           <legend className="sr-only">Eurecia target sheet</legend>

@@ -560,8 +560,8 @@ describe('Eurecia timesheet submit for approval', () => {
   });
 
   it('does not check declared totals against the read-only submitted sheet', async () => {
-    // Eurecia disables the duration controls once a sheet is submitted, so its
-    // rows read back as zero days even though nothing was lost.
+    // This submitted response omits duration controls. Submission is verified
+    // through the sheet's available actions.
     const lockedRow = `
       <span id="dateActivite_0">01/07/2026</span>
       <input name="${rowControl('generatedItem', 0)}" value="false">

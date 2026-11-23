@@ -726,6 +726,17 @@ export function createEureciaReadService({
       axisLabels,
     });
     assertSheetInspectionCurrent({ sheetId, navigationUrl, expectedRevision });
+    dbg.timesheet('read: sheet duration summary', {
+      start: selectedSheet.start,
+      end: selectedSheet.end,
+      rows: editor.rows.length,
+      rowsWithDuration: editor.rows.filter(({ fraction }) => fraction > 0).length,
+      totalDays: editor.rows.reduce((sum, row) => sum + row.fraction, 0),
+      nonWorkDays: editor.rows.reduce(
+        (sum, row) => sum + (row.nonWorkReason ? row.fraction : 0),
+        0,
+      ),
+    });
     inspectedSheets.set(sheetId, {
       editor,
       form,
@@ -744,17 +755,49 @@ export function createEureciaReadService({
 
     async listSheets(signal?: AbortSignal) {
       const revision = invalidateSheetList();
-      const browseUrl = await discoverBrowseUrl(signal);
-      const response = await get({
-        rawUrl: browseUrl,
-        allowedPaths: new Set([BROWSE_PATH]),
-        finalPath: BROWSE_PATH,
-        signal,
-      });
-      requireContentType(response, 'html');
-      const html = await response.text();
-      requireAuthenticatedHtml(html, 'table.ibody');
-      const sheets = parseTimesheetBrowse({ html, pageUrl: response.url });
+      let pageUrl: string | undefined = await discoverBrowseUrl(signal);
+      const visitedPages = new Set<string>();
+      const sheetsById = new Map<string, TimesheetSheetSummary>();
+
+      while (pageUrl) {
+        if (visitedPages.has(pageUrl)) {
+          throw new Error('Eurecia sheet pagination repeated a page.');
+        }
+        visitedPages.add(pageUrl);
+        const response = await get({
+          rawUrl: pageUrl,
+          allowedPaths: new Set([BROWSE_PATH]),
+          finalPath: BROWSE_PATH,
+          signal,
+        });
+        requireContentType(response, 'html');
+        const html = await response.text();
+        requireAuthenticatedHtml(html, 'table.ibody');
+        const pageSheets = parseTimesheetBrowse({ html, pageUrl: response.url });
+        for (const sheet of pageSheets) sheetsById.set(sheet.id, sheet);
+
+        const href = load(html)('.lcf a:has(.icon-next)').first().attr('href');
+        pageUrl = undefined;
+        if (href) {
+          const next = validateReadUrl(new URL(href, response.url).href, baseOrigin);
+          if (
+            next.pathname !== BROWSE_PATH ||
+            next.searchParams.get('ctrl') !== 'list' ||
+            next.searchParams.get('action') !== 'Page' ||
+            !/^\d+$/.test(next.searchParams.get('param') ?? '')
+          ) {
+            throw new Error('Eurecia returned an invalid next sheet page.');
+          }
+          pageUrl = next.href;
+        }
+        dbg.timesheet('read: sheet list page', {
+          page: visitedPages.size,
+          sheets: pageSheets.length,
+          uniqueSheets: sheetsById.size,
+          hasNextPage: !!pageUrl,
+        });
+      }
+      const sheets = [...sheetsById.values()];
       if (revision !== listRevision) {
         throw new Error('Eurecia sheet list changed during refresh.');
       }
@@ -1164,9 +1207,8 @@ export function createEureciaReadService({
       }
 
       // A submit that also writes rows is split in two: the sheet is saved and
-      // verified while it is still editable, then submitted. A submitted sheet
-      // comes back read-only (Eurecia disables the duration controls), so rows
-      // parse as zero days and cannot confirm anything.
+      // verified while it is still editable, then submitted. Verify the write
+      // before switching the sheet to read-only.
       const hasWrites = rowUpdates.length > 0;
       const writeAction: TimesheetAction =
         action === 'submit-for-approval' && hasWrites ? 'save' : action;

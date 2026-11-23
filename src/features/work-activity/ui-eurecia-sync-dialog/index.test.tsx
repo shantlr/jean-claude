@@ -202,6 +202,86 @@ async function addProjectAndFillFirstDay(label: string) {
 }
 
 describe('EureciaSyncDialog inspection initialization', () => {
+  it('sums saved work across statuses, excluding non-work rows and dates outside year to date', async () => {
+    vi.setSystemTime(new Date(2026, 6, 13, 12));
+    try {
+      const approved = {
+        ...sheet,
+        id: 'approved',
+        description: 'Approved July sheet',
+        navigationUrl: 'https://tenant.example/timesheet?id=approved',
+        status: 'Approved',
+      };
+      const boundary = { ...sheet, start: '2025-12-29' };
+      const previousYear = { ...sheet, id: 'previous-year', start: '2025-12-22', end: '2025-12-28' };
+      vi.spyOn(api.timesheets, 'listSheets').mockResolvedValue([
+        previousYear,
+        boundary,
+        approved,
+      ]);
+      const model = editorModel('Project', 0, 0.25);
+      const saved = model.rows[1];
+      const inspect = vi.spyOn(api.timesheets, 'inspectSheet').mockResolvedValue({
+        ...model,
+        rows: [
+          ...model.rows,
+          { ...saved, rowIndex: 2, date: '2025-12-31', fraction: 1 },
+          { ...saved, rowIndex: 3, date: '2026-07-14', fraction: 1 },
+          { ...saved, rowIndex: 4, date: '2026-01-01', fraction: 1, nonWorkReason: 'holiday' },
+          { ...saved, rowIndex: 5, date: '2026-01-02', fraction: 1, nonWorkReason: 'absence' },
+        ],
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { staleTime: Infinity } },
+      });
+      seedDialogQueries(queryClient, model, 100);
+      await renderDialog(queryClient);
+
+      const allSheets = [...document.querySelectorAll('button')].find(
+        (button) => button.textContent?.trim() === 'All sheets',
+      );
+      expect(allSheets).toBeDefined();
+      await act(async () => allSheets?.click());
+
+      const calculate = [...document.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Calculate worked days this year',
+      );
+      expect(calculate).toBeDefined();
+      await act(async () => calculate?.click());
+
+      expect(inspect).toHaveBeenCalledTimes(2);
+      expect(document.body.textContent).toContain('2026 year to date · 0.5 d recorded');
+      const breakdown = document.querySelector('details');
+      expect(breakdown?.textContent).toContain('View breakdown by sheet (2)');
+      const breakdownRows = [
+        ...(breakdown?.querySelectorAll<HTMLTableRowElement>('tbody tr') ?? []),
+      ];
+      expect(breakdownRows.map((row) => row.cells[0].textContent)).toEqual([
+        'July sheet',
+        'Approved July sheet',
+      ]);
+      expect(breakdownRows.map((row) => row.cells[2].textContent)).toEqual([
+        '0.25 d',
+        '0.25 d',
+      ]);
+      const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+      const copyDiagnostics = breakdownRows[0].querySelector('button');
+      expect(copyDiagnostics).toBeDefined();
+      await act(async () => copyDiagnostics?.click());
+      const diagnostics = JSON.parse(writeText.mock.calls[0][0]);
+      expect(diagnostics).toMatchObject({
+        format: 'Eurecia worked-day diagnostics v1',
+        total: 0.25,
+        rows: expect.arrayContaining([
+          { rowIndex: 4, date: '2026-01-01', fraction: 1, nonWorkReason: 'holiday' },
+        ]),
+      });
+      expect(writeText.mock.calls[0][0]).not.toMatch(/navigationUrl|axis1Id|comment/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('starts Eurecia sign in automatically when configured but unauthenticated', async () => {
     const login = vi
       .spyOn(api.timesheets, 'login')

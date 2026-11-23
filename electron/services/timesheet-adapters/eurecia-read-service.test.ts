@@ -544,6 +544,39 @@ describe('Eurecia read service', () => {
     expect(JSON.stringify({ editor, dryRun })).not.toContain(internalSheetId);
   });
 
+  it('reads earlier sheets from the next Browse page', async () => {
+    const nextPath = '/eurecia/timesheet/Browse.do?ctrl=list&action=Page&param=1';
+    const nextUrl = `${ORIGIN}${nextPath}`;
+    const firstPage = response({
+      url: BROWSE_URL,
+      body: `${browseHtml()}<div class="lcf"><a href="${nextPath.replaceAll('&', '&amp;')}"><i class="icon-next"></i></a></div>`,
+      contentType: 'text/html',
+    });
+    const fetch = vi.fn<EureciaReadFetch>()
+      .mockResolvedValueOnce(response({
+        url: `${ORIGIN}/eurecia/api/v3/users/me/initData`,
+        body: JSON.stringify({ navigation: { nested: BROWSE_URL } }),
+        contentType: 'application/json',
+      }))
+      .mockResolvedValueOnce(firstPage)
+      .mockResolvedValueOnce(response({
+        url: nextUrl,
+        body: browseHtml().replace('opaque-sheet', 'earlier-sheet'),
+        contentType: 'text/html',
+      }));
+    const service = createEureciaReadService({
+      baseUrl: ORIGIN,
+      axisLabels: AXIS_LABELS,
+      fetch,
+    });
+
+    expect((await service.listSheets()).map(({ id }) => id)).toEqual([
+      'opaque-sheet',
+      'earlier-sheet',
+    ]);
+    expect(fetch).toHaveBeenLastCalledWith(nextUrl, expect.objectContaining({ method: 'GET' }));
+  });
+
   it('invalidates an inspection after the sheet list is refreshed', async () => {
     const { service, fetch, sheet } = await inspectService();
     const refreshFetch = createFetchQueue();
