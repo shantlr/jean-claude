@@ -1173,6 +1173,8 @@ contextBridge.exposeInMainWorld('api', {
     start: (stepId: string) => invokeWithDiagnostics(AGENT_CHANNELS.START, stepId),
     stop: (stepId: string) => invokeWithDiagnostics(AGENT_CHANNELS.STOP, stepId),
     stopAll: () => invokeWithDiagnostics(AGENT_CHANNELS.STOP_ALL),
+    restartSession: (stepId: string) =>
+      invokeWithDiagnostics(AGENT_CHANNELS.RESTART_SESSION, stepId),
     respond: (stepId: string, requestId: string, response: unknown) =>
       invokeWithDiagnostics(AGENT_CHANNELS.RESPOND, stepId, requestId, response),
     sendMessage: (

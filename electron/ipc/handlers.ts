@@ -5093,6 +5093,11 @@ export function registerIpcHandlers() {
     return agentService.stop(stepId);
   });
 
+  ipcMain.handle(AGENT_CHANNELS.RESTART_SESSION, (_, stepId: string) => {
+    dbg.ipc('agent:restartSession %s', stepId);
+    return agentService.restartSession(stepId);
+  });
+
   ipcMain.handle(AGENT_CHANNELS.STOP_ALL, () => {
     dbg.ipc('agent:stopAll');
     return agentService.stopAll({ reason: 'user' });

@@ -865,9 +865,11 @@ export async function resolvePermissionRulesForStep({
   ];
 }
 
+type StopReason = 'user' | 'shutdown' | 'restart';
+
 class AgentService {
   private sessions: Map<string, ActiveSession> = new Map(); // key is stepId
-  private stepStopPromises = new Map<string, Promise<void>>();
+  private stepStopPromises = new Map<string, Promise<boolean>>();
   private backendRunCompletions = new Map<
     string,
     { owner: symbol; promise: Promise<void> }
@@ -3435,10 +3437,45 @@ class AgentService {
     }
   }
 
+  /**
+   * Restart the step's agent session while keeping its conversation context.
+   *
+   * Kills the live backend process (if any) but keeps the persisted SDK
+   * session id, so the next message spawns a fresh process that resumes the
+   * same conversation — re-reading MCP servers, skills and settings.
+   * When nothing is live there is nothing to kill: the next message already
+   * starts a fresh process.
+   *
+   * A step whose turn already finished (process kept alive by background work)
+   * keeps its terminal status — only the lingering process is killed.
+   */
+  async restartSession(
+    stepId: string,
+  ): Promise<{ stoppedLiveProcess: boolean }> {
+    const isLive = this.isRunningOrStarting(stepId);
+    dbg.agentSession(
+      'Restart session requested for step %s (live process: %s)',
+      stepId,
+      isLive,
+    );
+    const stoppedLiveProcess = isLive
+      ? await this.stopStep(stepId, { reason: 'restart' })
+      : false;
+    return { stoppedLiveProcess };
+  }
+
   async stop(
     stepId: string,
-    options: { reason?: 'user' | 'shutdown' } = {},
+    options: { reason?: StopReason } = {},
   ): Promise<void> {
+    await this.stopStep(stepId, options);
+  }
+
+  /** Resolves `true` when a live session was actually stopped. */
+  private async stopStep(
+    stepId: string,
+    options: { reason?: StopReason },
+  ): Promise<boolean> {
     const existingStop = this.stepStopPromises.get(stepId);
     if (existingStop) {
       const backendRun = this.backendRunCompletions.get(stepId);
@@ -3446,10 +3483,9 @@ class AgentService {
         backendRun &&
         this.backendRunContext.getStore() === backendRun.owner
       ) {
-        return;
+        return false;
       }
-      await existingStop;
-      return;
+      return existingStop;
     }
 
     const stopPromise = this.performStop(stepId, options).finally(() => {
@@ -3458,13 +3494,13 @@ class AgentService {
       }
     });
     this.stepStopPromises.set(stepId, stopPromise);
-    await stopPromise;
+    return stopPromise;
   }
 
   private async performStop(
     stepId: string,
-    options: { reason?: 'user' | 'shutdown' },
-  ): Promise<void> {
+    options: { reason?: StopReason },
+  ): Promise<boolean> {
     dbg.agentSession('Stopping step %s', stepId);
 
     let session = this.sessions.get(stepId);
@@ -3477,10 +3513,17 @@ class AgentService {
     if (!session) {
       await this.waitForBackendRun(stepId, backendRun);
       dbg.agentSession('No session found for step %s, nothing to stop', stepId);
-      return;
+      return false;
     }
 
     session.stopRequested = true;
+
+    // Restarting a step whose turn already finished (the process only lingers
+    // for background work) must not rewrite its terminal status.
+    const isRestart = options.reason === 'restart';
+    const keepTerminalStatus =
+      isRestart &&
+      (await TaskStepRepository.findById(stepId))?.status !== 'running';
 
     const { taskId } = session;
 
@@ -3516,22 +3559,33 @@ class AgentService {
         date: new Date().toISOString(),
         isSynthetic: true,
         type: 'result',
-        value: 'Task interrupted by user',
-        isError: true,
+        value: isRestart
+          ? 'Session restarted by user. The next message starts a fresh agent process (MCP servers reconnect) and keeps the conversation context.'
+          : 'Task interrupted by user',
+        isError: !isRestart,
       });
     }
 
-    await StepService.interruptStep(stepId);
-    this.emitEvent(taskId, stepId, {
-      type: 'status',
-      status: 'interrupted',
-      error:
-        options.reason === 'shutdown'
-          ? 'Stopped by app shutdown'
-          : 'Stopped by user',
-    });
+    if (!keepTerminalStatus) {
+      await StepService.interruptStep(stepId);
+      this.emitEvent(taskId, stepId, {
+        type: 'status',
+        status: 'interrupted',
+        error:
+          options.reason === 'shutdown'
+            ? 'Stopped by app shutdown'
+            : isRestart
+              ? 'Session restarted'
+              : 'Stopped by user',
+      });
+    }
     this.deleteSession(stepId, session);
-    dbg.agentSession('Step %s stopped and session cleaned up', stepId);
+    dbg.agentSession(
+      'Step %s stopped and session cleaned up (kept terminal status: %s)',
+      stepId,
+      keepTerminalStatus,
+    );
+    return true;
   }
 
   stopAll(options: { reason?: 'user' | 'shutdown' } = {}): Promise<void> {

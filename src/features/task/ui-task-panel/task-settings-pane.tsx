@@ -8,11 +8,13 @@ import {
   GitCommitHorizontal,
   Loader2,
   Pencil,
+  RotateCcw,
   Shield,
   Wand2,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 
 
@@ -31,6 +33,8 @@ import { Separator } from '@/common/ui/separator';
 import type { Skill } from '@shared/skill-types';
 import { useProjectBranches } from '@/hooks/use-projects';
 import { useSkills } from '@/hooks/use-skills';
+import { api } from '@/lib/api';
+import { useTaskMessagesStore } from '@/stores/task-messages';
 
 
 import { TASK_PANEL_HEADER_HEIGHT_CLS } from './constants';
@@ -263,6 +267,117 @@ function TaskBranchEditor({
   );
 }
 
+type RestartStatus =
+  | { kind: 'idle' }
+  | { kind: 'confirming' }
+  | { kind: 'pending' }
+  | { kind: 'done'; stoppedLiveProcess: boolean }
+  | { kind: 'error'; message: string };
+
+function RestartSessionSection({ step }: { step: TaskStep | null }) {
+  const [status, setStatus] = useState<RestartStatus>({ kind: 'idle' });
+  const [prevStepStatus, setPrevStepStatus] = useState(step?.status);
+  const queryClient = useQueryClient();
+  const stepId = step?.id;
+  const backgroundTaskCount = useTaskMessagesStore((state) =>
+    stepId ? (state.backgroundTasksByStepId[stepId]?.length ?? 0) : 0,
+  );
+  const queuedPromptCount = useTaskMessagesStore((state) =>
+    stepId ? (state.steps[stepId]?.queuedPrompts.length ?? 0) : 0,
+  );
+  const isRunning = step?.status === 'running';
+
+  // A new run started since the restart: the "next message" hint is stale.
+  if (step?.status !== prevStepStatus) {
+    setPrevStepStatus(step?.status);
+    if (isRunning && status.kind === 'done') setStatus({ kind: 'idle' });
+  }
+
+  // Everything the restart is about to kill, so it never happens silently.
+  const sideEffects = [
+    isRunning && 'interrupt the current turn',
+    backgroundTaskCount > 0 &&
+      `kill ${backgroundTaskCount} background job${backgroundTaskCount > 1 ? 's' : ''}`,
+    queuedPromptCount > 0 &&
+      `drop ${queuedPromptCount} queued prompt${queuedPromptCount > 1 ? 's' : ''}`,
+  ].filter((effect): effect is string => Boolean(effect));
+
+  const restart = async () => {
+    if (!step) return;
+    setStatus({ kind: 'pending' });
+    try {
+      const result = await api.agent.restartSession(step.id);
+      setStatus({ kind: 'done', ...result });
+    } catch (error) {
+      setStatus({
+        kind: 'error',
+        message: cleanIpcError(error) || 'Failed to restart session',
+      });
+    } finally {
+      void queryClient.invalidateQueries({ queryKey: ['tasks', step.taskId] });
+    }
+  };
+
+  const handleClick = () => {
+    if (sideEffects.length > 0 && status.kind !== 'confirming') {
+      setStatus({ kind: 'confirming' });
+      return;
+    }
+    void restart();
+  };
+
+  const isConfirming = status.kind === 'confirming';
+
+  return (
+    <section>
+      <h4 className="text-ink-3 mb-3 text-xs font-medium tracking-wide uppercase">
+        Session
+      </h4>
+      <div className="flex items-center gap-1">
+        <Button
+          onClick={handleClick}
+          variant={isConfirming ? 'danger' : 'secondary'}
+          size="md"
+          disabled={!step || status.kind === 'pending'}
+          icon={
+            status.kind === 'pending' ? (
+              <Loader2 className="animate-spin" />
+            ) : (
+              <RotateCcw />
+            )
+          }
+          className="min-w-0 flex-1 justify-start"
+        >
+          {isConfirming ? 'Confirm Restart' : 'Restart Session'}
+        </Button>
+        {isConfirming && (
+          <IconButton
+            onClick={() => setStatus({ kind: 'idle' })}
+            size="sm"
+            icon={<X />}
+            tooltip="Cancel"
+          />
+        )}
+      </div>
+      <p className="text-ink-4 mt-2 text-[11px] leading-relaxed">
+        {status.kind === 'done'
+          ? status.stoppedLiveProcess
+            ? 'Agent process stopped. Your next message starts a fresh process with the same conversation.'
+            : 'No live agent process. Your next message already starts a fresh process.'
+          : 'Restarts the agent process for the active step so MCP servers, skills and settings reload. Conversation context is kept.'}
+      </p>
+      {sideEffects.length > 0 && status.kind !== 'done' && (
+        <p className="text-status-run mt-1 text-[11px] leading-relaxed">
+          This will {sideEffects.join(', ')}.
+        </p>
+      )}
+      {status.kind === 'error' && (
+        <p className="text-status-fail mt-1 text-[11px]">{status.message}</p>
+      )}
+    </section>
+  );
+}
+
 export function TaskSettingsPane({
   activeStep,
   sourceBranch,
@@ -486,6 +601,8 @@ export function TaskSettingsPane({
             </div>
           )}
         </section>
+
+        <RestartSessionSection key={activeStep?.id} step={activeStep} />
 
         {/* Skills Section */}
         <section>

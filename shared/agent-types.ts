@@ -348,6 +348,7 @@ export const AGENT_CHANNELS = {
   START: 'agent:start',
   STOP: 'agent:stop',
   STOP_ALL: 'agent:stopAll',
+  RESTART_SESSION: 'agent:restartSession',
   RESPOND: 'agent:respond',
   SEND_MESSAGE: 'agent:sendMessage',
   GET_MESSAGES: 'agent:getMessages',

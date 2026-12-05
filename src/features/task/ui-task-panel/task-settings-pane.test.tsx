@@ -41,6 +41,16 @@ vi.mock('@/hooks/use-tasks', () => ({
   }),
 }));
 
+const restartSession = vi.fn();
+const invalidateQueries = vi.fn();
+vi.mock('@tanstack/react-query', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-query')>()),
+  useQueryClient: () => ({ invalidateQueries }),
+}));
+vi.mock('@/lib/api', () => ({
+  api: { agent: { restartSession: (stepId: string) => restartSession(stepId) } },
+}));
+
 function step(overrides: Partial<TaskStep> = {}): TaskStep {
   return {
     id: 'step-1',
@@ -307,5 +317,56 @@ describe('TaskSettingsPane', () => {
       toolName: 'Bash',
       pattern: 'pnpm test',
     });
+  });
+
+  function restartButton() {
+    return Array.from(container.querySelectorAll('button')).find((button) =>
+      (button.textContent ?? '').includes('Restart Session'),
+    );
+  }
+
+  it('asks for confirmation before interrupting a running step', async () => {
+    restartSession.mockReset().mockResolvedValue({ stoppedLiveProcess: true });
+    invalidateQueries.mockClear();
+    await render(step({ status: 'running' }));
+    expect(container.textContent).toContain('interrupt the current turn');
+
+    await act(async () => {
+      restartButton()?.click();
+    });
+    expect(restartSession).not.toHaveBeenCalled();
+    expect(confirmButton()).toBeDefined();
+
+    await act(async () => {
+      confirmButton()?.click();
+    });
+
+    expect(restartSession).toHaveBeenCalledWith('step-1');
+    expect(container.textContent).toContain('Agent process stopped');
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['tasks', 'task-1'],
+    });
+  });
+
+  it('explains when there was no live process to restart', async () => {
+    restartSession.mockReset().mockResolvedValue({ stoppedLiveProcess: false });
+    await render(step({ status: 'completed' }));
+
+    await act(async () => {
+      restartButton()?.click();
+    });
+
+    expect(container.textContent).toContain('No live agent process');
+  });
+
+  function confirmButton() {
+    return Array.from(container.querySelectorAll('button')).find((button) =>
+      (button.textContent ?? '').includes('Confirm Restart'),
+    );
+  }
+
+  it('disables restart when no step is selected', async () => {
+    await render(null);
+    expect(restartButton()?.disabled).toBe(true);
   });
 });

@@ -1564,6 +1564,9 @@ export interface Api {
     start: (stepId: string) => Promise<void>;
     stop: (stepId: string) => Promise<void>;
     stopAll: () => Promise<void>;
+    restartSession: (
+      stepId: string,
+    ) => Promise<{ stoppedLiveProcess: boolean }>;
     respond: (
       stepId: string,
       requestId: string,
@@ -2967,6 +2970,9 @@ export const api: Api = hasWindowApi
           throw new Error('API not available');
         },
         stopAll: async () => {
+          throw new Error('API not available');
+        },
+        restartSession: async () => {
           throw new Error('API not available');
         },
         respond: async () => {

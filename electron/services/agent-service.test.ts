@@ -2693,6 +2693,63 @@ describe('agentService provider runtime', () => {
     await startPromise;
   });
 
+  it('restartSession kills the live process lingering after a result', async () => {
+    const { handle, release } = createBackgroundWorkHandle();
+    providerState.runStartImplementation = async () => handle;
+
+    const startPromise = agentService.start('step-1');
+    await waitForAssertion(() => {
+      expect(stepServiceMock.completeStep).toHaveBeenCalled();
+    });
+    // The turn is over; only background work keeps the process alive.
+    taskStepRepositoryMock.findById.mockResolvedValue({
+      ...defaultStep,
+      status: 'completed',
+    });
+
+    await expect(agentService.restartSession('step-1')).resolves.toEqual({
+      stoppedLiveProcess: true,
+    });
+
+    expect(handle.stop).toHaveBeenCalled();
+    expect(providerCalls.stops).toContain('provider-run-1');
+    expect(agentService.isRunning('step-1')).toBe(false);
+    // A finished step keeps its terminal status.
+    expect(stepServiceMock.interruptStep).not.toHaveBeenCalled();
+
+    release();
+    await startPromise;
+  });
+
+  it('restartSession interrupts a step that is mid-turn', async () => {
+    const { handle, release } = createBackgroundWorkHandle();
+    providerState.runStartImplementation = async () => handle;
+
+    const startPromise = agentService.start('step-1');
+    await waitForAssertion(() => {
+      expect(providerCalls.runStarts).toHaveLength(1);
+    });
+    taskStepRepositoryMock.findById.mockResolvedValue({
+      ...defaultStep,
+      status: 'running',
+    });
+
+    await expect(agentService.restartSession('step-1')).resolves.toEqual({
+      stoppedLiveProcess: true,
+    });
+    expect(stepServiceMock.interruptStep).toHaveBeenCalledWith('step-1');
+
+    release();
+    await startPromise;
+  });
+
+  it('restartSession is a no-op when no process is live', async () => {
+    await expect(agentService.restartSession('step-1')).resolves.toEqual({
+      stoppedLiveProcess: false,
+    });
+    expect(providerCalls.stops).toHaveLength(0);
+  });
+
   it('restarts instead of injecting when the model changed since the run started', async () => {
     const { handle, release } = createBackgroundWorkHandle();
     providerState.runStartImplementation = async () => handle;
