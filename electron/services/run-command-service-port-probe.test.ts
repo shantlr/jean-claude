@@ -27,7 +27,10 @@ vi.mock('../database/repositories/tasks', () => ({
   TaskRepository: { findById: vi.fn().mockResolvedValue(undefined) },
 }));
 
-import { RunCommandService } from './run-command-service';
+import {
+  parseWindowsListeningPids,
+  RunCommandService,
+} from './run-command-service';
 
 /** Mimics what `exec` rejects with when our timeout kills the child. */
 function timeoutError(): Error & { killed: boolean; signal: string } {
@@ -52,7 +55,7 @@ describe.skipIf(isWindows)('port probes', () => {
 
     await service.checkPortInUse(3000);
 
-    expect(mocks.exec).toHaveBeenCalledWith('lsof -nP -ti:3000');
+    expect(mocks.exec).toHaveBeenCalledWith('lsof -nP -iTCP:3000 -sTCP:LISTEN -t');
   });
 
   it('reports the occupying process name and pid', async () => {
@@ -102,5 +105,33 @@ describe.skipIf(isWindows)('port probes', () => {
     ]);
 
     expect(portsInUse.map((info) => info.port)).toEqual([3000, 3001]);
+  });
+});
+
+describe('parseWindowsListeningPids', () => {
+  const netstat = [
+    '  TCP    0.0.0.0:3000           0.0.0.0:0              LISTENING       1111',
+    '  TCP    [::]:3000              [::]:0                 LISTENING       1111',
+    '  TCP    0.0.0.0:30001          0.0.0.0:0              LISTENING       2222',
+    '  TCP    127.0.0.1:52000        127.0.0.1:3000         ESTABLISHED     3333',
+    '  TCP    127.0.0.1:4000         0.0.0.0:0              LISTENING       4444',
+    '  UDP    0.0.0.0:3000           *:*                                    5555',
+  ].join('\r\n');
+
+  it('only returns TCP listeners whose local port matches exactly', () => {
+    expect(parseWindowsListeningPids(netstat, 3000)).toEqual([1111]);
+  });
+
+  it('does not match a longer port that starts with the same digits', () => {
+    expect(parseWindowsListeningPids(netstat, 3000)).not.toContain(2222);
+    expect(parseWindowsListeningPids(netstat, 30001)).toEqual([2222]);
+  });
+
+  it('ignores lines where the port is only the remote side', () => {
+    expect(parseWindowsListeningPids(netstat, 52000)).toEqual([]);
+  });
+
+  it('returns nothing for empty output', () => {
+    expect(parseWindowsListeningPids('', 3000)).toEqual([]);
   });
 });

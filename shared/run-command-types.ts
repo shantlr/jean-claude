@@ -40,13 +40,32 @@ export const RUN_COMMAND_ENV_SOURCES: Array<{
   { key: 'custom', label: 'Custom value' },
 ];
 
+export type PortConflictStrategy =
+  | 'prompt'
+  | 'use-available-port'
+  | 'kill-existing';
+
+export function parsePortConflictStrategy(
+  value: unknown,
+): PortConflictStrategy {
+  return value === 'use-available-port' || value === 'kill-existing'
+    ? value
+    : 'prompt';
+}
+
 export interface ProjectCommand {
   id: string;
   projectId: string;
   name: string | null;
   command: string;
   ports: number[];
-  portConflictStrategy: 'prompt' | 'use-available-port';
+  /**
+   * What to do when a configured port is already taken at start:
+   * - `prompt`: ask the user whether to kill the occupant
+   * - `use-available-port`: run on a free port instead (env var or args)
+   * - `kill-existing`: kill the occupant without asking, then start
+   */
+  portConflictStrategy: PortConflictStrategy;
   portOverrideProvider: 'env' | 'args';
   portOverrideEnvVar: string | null;
   portOverrideArgs: string | null;

@@ -14,6 +14,7 @@ import {
   type CommandRunStatus,
   getRunCommandDisplayName,
   type PackageScriptsResult,
+  parsePortConflictStrategy,
   parseProjectRootRunId,
   type PortInUse,
   type PortsInUseErrorData,
@@ -47,6 +48,8 @@ const execAsync = promisify(exec);
 // still rejects, which is what unblocks the caller.
 const PORT_PROBE_TIMEOUT_MS = 3000;
 const PORT_PROBE_SLOW_WARN_MS = 500;
+const AUTO_KILL_PORT_RELEASE_TIMEOUT_MS = 2000;
+const AUTO_KILL_PORT_RELEASE_POLL_MS = 100;
 const PROCESS_TREE_PROBE_TIMEOUT_MS = 1000;
 
 /**
@@ -59,6 +62,40 @@ function isPortProbeTimeout(error: unknown): boolean {
     error !== null &&
     (error as { killed?: boolean }).killed === true
   );
+}
+
+/**
+ * Only TCP *listeners* on the port. A bare `lsof -ti:PORT` also returns
+ * clients connected to it (a browser tab, our own Electron preview), which
+ * must never be killed to free the port.
+ */
+function listeningPidsProbeCommand(port: number): string {
+  return `lsof -nP -iTCP:${port} -sTCP:LISTEN -t`;
+}
+
+/**
+ * PIDs of TCP listeners whose *local* address is exactly `port`, parsed from
+ * `netstat -ano` output. `findstr :3000` alone also matches `:30001` and
+ * lines where 3000 is the *remote* port, so each line is split into columns:
+ *
+ *   Proto  Local Address   Foreign Address  State      PID
+ *   TCP    0.0.0.0:3000    0.0.0.0:0        LISTENING  1234
+ *   TCP    [::]:3000       [::]:0           LISTENING  1234
+ */
+export function parseWindowsListeningPids(
+  stdout: string,
+  port: number,
+): number[] {
+  const pids = new Set<number>();
+  for (const line of stdout.split(/\r?\n/)) {
+    const [proto, localAddress, , state, pidText] = line.trim().split(/\s+/);
+    if (proto?.toUpperCase() !== 'TCP' || state !== 'LISTENING') continue;
+    const localPort = localAddress?.slice(localAddress.lastIndexOf(':') + 1);
+    if (localPort !== String(port)) continue;
+    const pid = Number(pidText);
+    if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+  }
+  return [...pids];
 }
 
 async function execPortProbe(command: string): Promise<string> {
@@ -230,10 +267,7 @@ function parseSuggestionCommand(value: unknown): ProjectSuggestionCommand | null
     name: typeof item.name === 'string' && item.name.trim() ? item.name : null,
     command: item.command.trim(),
     ports,
-    portConflictStrategy:
-      item.portConflictStrategy === 'use-available-port'
-        ? 'use-available-port'
-        : 'prompt',
+    portConflictStrategy: parsePortConflictStrategy(item.portConflictStrategy),
     portOverrideProvider: item.portOverrideProvider === 'args' ? 'args' : 'env',
     portOverrideEnvVar:
       typeof item.portOverrideEnvVar === 'string' &&
@@ -1067,6 +1101,87 @@ export class RunCommandService {
     return `${commandValue} ${this.replacePortPlaceholder(args, port)}`;
   }
 
+  /**
+   * Kills the occupants of conflicting ports for commands configured with
+   * `kill-existing`, then re-probes them. Returns the conflicts that remain
+   * (other strategies, or ports a kill could not free) so the regular
+   * prompt / port-override handling still applies to them.
+   */
+  private async killPortsForAutoKillCommands({
+    taskId,
+    portsInUse,
+    commands,
+  }: {
+    taskId: string;
+    portsInUse: PortInUse[];
+    commands: ProjectCommand[];
+  }): Promise<PortInUse[]> {
+    const autoKillCommandIds = new Set(
+      commands
+        .filter((command) => command.portConflictStrategy === 'kill-existing')
+        .map((command) => command.id),
+    );
+    const toKill = portsInUse.filter((p) => autoKillCommandIds.has(p.commandId));
+    if (toKill.length === 0) return portsInUse;
+
+    // If another (non auto-kill) member is blocked anyway, the start will be
+    // refused: don't kill anything before the user has had a say.
+    const otherBlocking = this.getBlockingPortsInUse(
+      portsInUse.filter((p) => !autoKillCommandIds.has(p.commandId)),
+      commands,
+    );
+    if (otherBlocking.length > 0) {
+      dbg.runCommand(
+        'Skipping auto-kill: other ports block the start: %o',
+        otherBlocking,
+      );
+      return portsInUse;
+    }
+
+    dbg.runCommand('Auto-killing port occupants: %o', toKill);
+    for (const portInfo of toKill) {
+      await this.killPort(portInfo.port);
+    }
+
+    const remaining: PortInUse[] = portsInUse.filter(
+      (p) => !autoKillCommandIds.has(p.commandId),
+    );
+    for (const portInfo of toKill) {
+      const stillInUse = await this.waitForPortFree(portInfo.port);
+      if (stillInUse) {
+        dbg.runCommand(
+          'Port %d still in use after auto-kill: %s',
+          portInfo.port,
+          stillInUse,
+        );
+        remaining.push({ ...portInfo, processInfo: stillInUse });
+        continue;
+      }
+      this.appendSyntheticLogLine({
+        taskId,
+        runCommandId: portInfo.commandId,
+        text: `[port ${portInfo.port} was in use by ${portInfo.processInfo} - killed]`,
+      });
+    }
+    return remaining;
+  }
+
+  /**
+   * SIGKILL is async: the socket is released only once the process actually
+   * exits, so poll briefly instead of re-probing once. Returns the occupant
+   * still holding the port after the deadline, or null once it is free.
+   */
+  private async waitForPortFree(port: number): Promise<string | null> {
+    const deadline = Date.now() + AUTO_KILL_PORT_RELEASE_TIMEOUT_MS;
+    while (true) {
+      const occupant = await this.checkPortInUse(port);
+      if (!occupant || Date.now() >= deadline) return occupant;
+      await new Promise((resolve) =>
+        setTimeout(resolve, AUTO_KILL_PORT_RELEASE_POLL_MS),
+      );
+    }
+  }
+
   private getBlockingPortsInUse(
     portsInUse: PortInUse[],
     commands: ProjectCommand[],
@@ -1400,14 +1515,14 @@ export class RunCommandService {
     try {
       if (process.platform === 'win32') {
         const stdout = await execPortProbe(`netstat -ano | findstr :${port}`);
-        const match = stdout.match(/LISTENING\s+(\d+)/);
-        const result = match ? `PID ${match[1]}` : null;
+        const [pid] = parseWindowsListeningPids(stdout, port);
+        const result = pid ? `PID ${pid}` : null;
         dbg.runCommand('Port %d: %s', port, result ?? 'available');
         return result;
       } else {
         // -n/-P skip reverse DNS and /etc/services lookups, the most common
         // source of multi-second lsof hangs.
-        const stdout = await execPortProbe(`lsof -nP -ti:${port}`);
+        const stdout = await execPortProbe(listeningPidsProbeCommand(port));
         const pid = stdout.trim().split('\n')[0];
         if (pid) {
           try {
@@ -1445,9 +1560,10 @@ export class RunCommandService {
     try {
       if (process.platform === 'win32') {
         const stdout = await execPortProbe(`netstat -ano | findstr :${port}`);
-        const match = stdout.match(/LISTENING\s+(\d+)/);
-        if (match) {
-          const pid = Number(match[1]);
+        const pids = parseWindowsListeningPids(stdout, port).filter(
+          (pid) => pid !== process.pid && pid !== process.ppid,
+        );
+        for (const pid of pids) {
           dbg.runCommand(
             'Killing process tree for PID %d on port %d',
             pid,
@@ -1460,8 +1576,14 @@ export class RunCommandService {
           });
         }
       } else {
-        const stdout = await execPortProbe(`lsof -nP -ti:${port}`);
-        const pids = stdout.trim().split('\n').filter(Boolean).map(Number);
+        const stdout = await execPortProbe(listeningPidsProbeCommand(port));
+        const pids = stdout
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map(Number)
+          // Never take down Jean-Claude itself, even if it ends up listed.
+          .filter((pid) => pid !== process.pid && pid !== process.ppid);
         for (const pid of pids) {
           dbg.runCommand(
             'Killing process tree for PID %d on port %d',
@@ -1596,7 +1718,11 @@ export class RunCommandService {
     await options.afterStop?.();
 
     const commands = [command];
-    const portsInUse = await this.getPortsInUse(commands);
+    const portsInUse = await this.killPortsForAutoKillCommands({
+      taskId,
+      commands,
+      portsInUse: await this.getPortsInUse(commands),
+    });
     const blockingPortsInUse = this.getBlockingPortsInUse(portsInUse, commands);
 
     if (blockingPortsInUse.length > 0) {
@@ -1850,7 +1976,11 @@ export class RunCommandService {
     }
     await options.afterStop?.();
 
-    const portsInUse = await this.getPortsInUse(validCommands);
+    const portsInUse = await this.killPortsForAutoKillCommands({
+      taskId,
+      commands: validCommands,
+      portsInUse: await this.getPortsInUse(validCommands),
+    });
     const blockingPortsInUse = this.getBlockingPortsInUse(
       portsInUse,
       validCommands,

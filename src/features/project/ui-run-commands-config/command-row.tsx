@@ -16,10 +16,9 @@ import { createPortal } from 'react-dom';
 import { CSS } from '@dnd-kit/utilities';
 import { useSortable } from '@dnd-kit/sortable';
 
-
-
 import {
   getAvailablePortOverrideValidationError,
+  parsePortConflictStrategy,
   type ProjectCommand,
   type ProjectSuggestionCommand,
   RUN_COMMAND_ENV_SOURCES,
@@ -304,8 +303,7 @@ export function CommandRow({
   };
 
   const handlePortConflictStrategyChange = (value: string) => {
-    const portConflictStrategy =
-      value === 'use-available-port' ? 'use-available-port' : 'prompt';
+    const portConflictStrategy = parsePortConflictStrategy(value);
     if (
       portConflictStrategy === 'use-available-port' &&
       command.ports.length !== 1
@@ -644,12 +642,22 @@ export function CommandRow({
                 options={[
                   { value: 'prompt', label: 'Ask to kill process' },
                   {
+                    value: 'kill-existing',
+                    label: 'Kill process automatically',
+                  },
+                  {
                     value: 'use-available-port',
                     label: 'Use available port',
                   },
                 ]}
                 onChange={handlePortConflictStrategyChange}
               />
+              {localPortConflictStrategy === 'kill-existing' &&
+                command.ports.length === 0 && (
+                  <p className="text-ink-3 text-xs leading-5">
+                    Add a port above: nothing is killed until one is set.
+                  </p>
+                )}
               {portOverrideValidationError && (
                 <p className="text-xs text-red-400" role="alert">
                   {portOverrideValidationError}

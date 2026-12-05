@@ -6,7 +6,10 @@ import type {
   RunCommandEnvVar,
   UpdateProjectCommand,
 } from '@shared/run-command-types';
-import { getAvailablePortOverrideValidationError } from '@shared/run-command-types';
+import {
+  getAvailablePortOverrideValidationError,
+  parsePortConflictStrategy,
+} from '@shared/run-command-types';
 
 import { db } from '../index';
 
@@ -33,10 +36,7 @@ function parseRow(row: {
   return {
     ...row,
     ports: JSON.parse(row.ports) as number[],
-    portConflictStrategy:
-      row.portConflictStrategy === 'use-available-port'
-        ? 'use-available-port'
-        : 'prompt',
+    portConflictStrategy: parsePortConflictStrategy(row.portConflictStrategy),
     portOverrideProvider:
       row.portOverrideProvider === 'args' ? 'args' : 'env',
     portOverrideEnvVar: row.portOverrideEnvVar ?? null,

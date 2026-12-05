@@ -615,6 +615,133 @@ describe('RunCommandService start ordering', () => {
     expect(events.filter((event) => event === 'spawn:run api')).toHaveLength(2);
   });
 
+  it('auto-kills the port occupant for kill-existing commands, then spawns', async () => {
+    mocks.spawn.mockImplementation(() => ({
+      pid: 401,
+      write: vi.fn(),
+      onData: vi.fn(),
+      onExit: vi.fn(),
+    }));
+    mocks.findCommandById.mockResolvedValue({
+      ...makeCommand('web', 3000),
+      portConflictStrategy: 'kill-existing' as const,
+    });
+    const service = new RunCommandService();
+    let occupied = true;
+    vi.spyOn(service, 'checkPortInUse').mockImplementation(async () =>
+      occupied ? 'node (PID 999)' : null,
+    );
+    const killPort = vi
+      .spyOn(service, 'killPort')
+      .mockImplementation(async () => {
+        occupied = false;
+      });
+
+    const result = await service.startCommand({
+      taskId: 'task-auto-kill',
+      projectId: 'project-1',
+      workingDir: '/repo',
+      runCommandId: 'web',
+    });
+
+    expect(killPort).toHaveBeenCalledWith(3000);
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    expect(result).not.toMatchObject({ type: 'PortsInUseError' });
+  });
+
+  it('falls back to the ports-in-use error when auto-kill cannot free the port', async () => {
+    mocks.findCommandById.mockResolvedValue({
+      ...makeCommand('web', 3000),
+      portConflictStrategy: 'kill-existing' as const,
+    });
+    const service = new RunCommandService();
+    vi.spyOn(service, 'checkPortInUse').mockResolvedValue('node (PID 999)');
+    const killPort = vi.spyOn(service, 'killPort').mockResolvedValue();
+
+    const result = await service.startCommand({
+      taskId: 'task-auto-kill-fail',
+      projectId: 'project-1',
+      workingDir: '/repo',
+      runCommandId: 'web',
+    });
+
+    expect(killPort).toHaveBeenCalledWith(3000);
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ type: 'PortsInUseError' });
+  });
+
+  it('waits for a slow-exiting occupant to release the port before starting', async () => {
+    mocks.spawn.mockImplementation(() => ({
+      pid: 402,
+      write: vi.fn(),
+      onData: vi.fn(),
+      onExit: vi.fn(),
+    }));
+    mocks.findCommandById.mockResolvedValue({
+      ...makeCommand('web', 3000),
+      portConflictStrategy: 'kill-existing' as const,
+    });
+    const service = new RunCommandService();
+    // Busy for the initial probe + the first two re-probes after the kill.
+    let busyProbesLeft = 3;
+    vi.spyOn(service, 'checkPortInUse').mockImplementation(async () =>
+      busyProbesLeft-- > 0 ? 'java (PID 123)' : null,
+    );
+    vi.spyOn(service, 'killPort').mockResolvedValue();
+
+    const result = await service.startCommand({
+      taskId: 'task-auto-kill-slow',
+      projectId: 'project-1',
+      workingDir: '/repo',
+      runCommandId: 'web',
+    });
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    expect(result).not.toMatchObject({ type: 'PortsInUseError' });
+  });
+
+  it('does not auto-kill in a group when another member is blocked', async () => {
+    mocks.findCommandById.mockImplementation(async (id: string) =>
+      id === 'web'
+        ? {
+            ...makeCommand('web', 3000),
+            portConflictStrategy: 'kill-existing' as const,
+          }
+        : makeCommand('api', 4000),
+    );
+    const service = new RunCommandService();
+    vi.spyOn(service, 'checkPortInUse').mockResolvedValue('node (PID 999)');
+    const killPort = vi.spyOn(service, 'killPort').mockResolvedValue();
+
+    const result = await service.startGroup({
+      taskId: 'task-auto-kill-group',
+      projectId: 'project-1',
+      workingDir: '/repo',
+      runCommandIds: ['web', 'api'],
+    });
+
+    expect(killPort).not.toHaveBeenCalled();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ type: 'PortsInUseError' });
+  });
+
+  it('does not kill port occupants for prompt commands', async () => {
+    mocks.findCommandById.mockResolvedValue(makeCommand('web', 3000));
+    const service = new RunCommandService();
+    vi.spyOn(service, 'checkPortInUse').mockResolvedValue('node (PID 999)');
+    const killPort = vi.spyOn(service, 'killPort').mockResolvedValue();
+
+    const result = await service.startCommand({
+      taskId: 'task-prompt',
+      projectId: 'project-1',
+      workingDir: '/repo',
+      runCommandId: 'web',
+    });
+
+    expect(killPort).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ type: 'PortsInUseError' });
+  });
+
   it('rejects a group when a command disappears during lookup', async () => {
     mocks.findCommandById.mockImplementation(async (id: string) =>
       id === 'api' ? undefined : makeCommand(id, 3000),
