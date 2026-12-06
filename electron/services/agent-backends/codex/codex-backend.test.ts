@@ -1528,8 +1528,9 @@ describe('CodexBackend', () => {
     expect(persistRaw).toHaveBeenCalledTimes(1);
   });
 
-  it('unsubscribes after natural completion', async () => {
-    const { backend, emitNotification, unsubscribe } = createBackend();
+  it('releases a completed thread once it is idle and has no background terminal', async () => {
+    vi.useFakeTimers();
+    const { backend, client, emitNotification, unsubscribe } = createBackend();
     const session = await backend.start(
       createConfig({ model: 'gpt-5.3-codex' }),
       [{ type: 'text', text: 'Hello' }],
@@ -1551,6 +1552,259 @@ describe('CodexBackend', () => {
     await expect(iterator.next()).resolves.toMatchObject({ done: true });
     expect(unsubscribe).toHaveBeenCalledOnce();
     await expect(backend.stop(session.sessionId)).resolves.toBeUndefined();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(client.request).not.toHaveBeenCalledWith(
+      'thread/unsubscribe',
+      expect.anything(),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(client.request).toHaveBeenCalledWith('thread/unsubscribe', {
+      threadId: 'thread-1',
+    });
+  });
+
+  it('keeps the session running until its background terminal exits', async () => {
+    vi.useFakeTimers();
+    const { backend, client, emitNotification, unsubscribe } = createBackend();
+    let running = true;
+    let childLookupFailed = false;
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method) => {
+      if (method === 'thread/backgroundTerminals/list' && running) {
+        return { data: [{ processId: 'process-1', command: 'pnpm test' }] };
+      }
+      if (method === 'thread/list' && !childLookupFailed) {
+        childLookupFailed = true;
+        throw new Error('Temporary child lookup failure');
+      }
+      return request(method);
+    });
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Run the tests' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+
+    emitNotification({
+      method: 'thread/status/changed',
+      params: { threadId: 'thread-1', status: { type: 'idle' } },
+    });
+
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: {
+        type: 'background-tasks',
+        tasks: [{ taskId: 'thread-1:process-1', description: 'pnpm test' }],
+      },
+    });
+    emitNotification({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turnId: 'turn-1', durationMs: 42 },
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(unsubscribe).not.toHaveBeenCalled();
+
+    running = false;
+    await vi.advanceTimersByTimeAsync(3_000);
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { type: 'background-tasks', tasks: [] },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { type: 'complete', result: { durationMs: 42 } },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({ done: true });
+  });
+
+  it('starts a follow-up on the same thread while a background terminal is running', async () => {
+    const { backend, client, emitNotification } = createBackend();
+    let starts = 0;
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method) => {
+      if (method === 'turn/start') return { turn: { id: `turn-${++starts}` } };
+      if (method === 'thread/backgroundTerminals/list') {
+        return { data: [{ processId: 'process-1', command: 'pnpm test' }] };
+      }
+      return request(method);
+    });
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Start the tests' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+    emitNotification({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turnId: 'turn-1', durationMs: 42 },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { type: 'background-tasks' },
+    });
+
+    await expect(
+      backend.sendUserMessage(session.sessionId, [
+        { type: 'text', text: 'Check the output' },
+      ]),
+    ).resolves.toBe(true);
+
+    expect(client.request).toHaveBeenLastCalledWith(
+      'turn/start',
+      expect.objectContaining({ threadId: 'thread-1' }),
+    );
+    expect(starts).toBe(2);
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: {
+        type: 'result-update',
+        turnId: 'turn-1',
+        result: { durationMs: 42 },
+      },
+    });
+    expect(client.request).not.toHaveBeenCalledWith(
+      'turn/interrupt',
+      expect.anything(),
+    );
+    await backend.stop(session.sessionId);
+  });
+
+  it('terminates tracked terminals and active subagents on explicit background cancellation', async () => {
+    const { backend, client, emitNotification } = createBackend();
+    let terminalRunning = true;
+    let subagentRunning = true;
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method, params) => {
+      if (method === 'thread/list' && subagentRunning) {
+        return { data: [{ id: 'subagent-1', status: { type: 'active' } }] };
+      }
+      if (
+        method === 'thread/backgroundTerminals/list' &&
+        (params as { threadId: string }).threadId === 'thread-1' &&
+        terminalRunning
+      ) {
+        return { data: [{ processId: 'process-1' }] };
+      }
+      if (method === 'thread/read') {
+        return { thread: { turns: [{ id: 'child-turn-1', status: 'inProgress' }] } };
+      }
+      if (method === 'thread/backgroundTerminals/terminate') terminalRunning = false;
+      if (method === 'turn/interrupt') subagentRunning = false;
+      return request(method);
+    });
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Start background work' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+    emitNotification({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turnId: 'turn-1' },
+    });
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: {
+        type: 'background-tasks',
+        tasks: [{ taskId: 'thread-1:process-1' }, { taskId: 'subagent-1' }],
+      },
+    });
+
+    await backend.cancelBackgroundWork(session.sessionId);
+    expect(client.request).toHaveBeenCalledWith(
+      'thread/backgroundTerminals/terminate',
+      { threadId: 'thread-1', processId: 'process-1' },
+    );
+    expect(client.request).toHaveBeenCalledWith('turn/interrupt', {
+      threadId: 'subagent-1',
+      turnId: 'child-turn-1',
+    });
+    await backend.stop(session.sessionId);
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: { type: 'background-tasks', tasks: [] },
+    });
+  });
+
+  it('retries an idle release after a transient unsubscribe failure', async () => {
+    vi.useFakeTimers();
+    const { backend, client } = createBackend();
+    let releases = 0;
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method) => {
+      if (method === 'thread/unsubscribe' && ++releases === 1) {
+        throw new Error('Codex request timed out');
+      }
+      return request(method);
+    });
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    await backend.stop(session.sessionId);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(releases).toBe(1);
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(releases).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(releases).toBe(2);
+  });
+
+  it('rechecks active threads, background terminals, and subagents before releasing a thread', async () => {
+    vi.useFakeTimers();
+    const { backend, client } = createBackend();
+    let active = true;
+    let hasTerminal = true;
+    let hasActiveSubagent = true;
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method) => {
+      if (method === 'thread/read') {
+        return { thread: { status: { type: active ? 'active' : 'idle' } } };
+      }
+      if (method === 'thread/backgroundTerminals/list' && hasTerminal) {
+        return { data: [{ processId: 'process-1' }] };
+      }
+      if (method === 'thread/list' && hasActiveSubagent) {
+        return { data: [{ id: 'subagent-1', status: { type: 'active' } }] };
+      }
+      return request(method);
+    });
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Start a dev server' },
+    ]);
+    await backend.stop(session.sessionId);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.request).not.toHaveBeenCalledWith(
+      'thread/backgroundTerminals/list',
+      expect.anything(),
+    );
+    active = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.request).not.toHaveBeenCalledWith(
+      'thread/unsubscribe',
+      expect.anything(),
+    );
+    hasTerminal = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.request).not.toHaveBeenCalledWith(
+      'thread/unsubscribe',
+      expect.anything(),
+    );
+    hasActiveSubagent = false;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.request).toHaveBeenCalledWith('thread/unsubscribe', {
+      threadId: 'thread-1',
+    });
+  });
+
+  it('cancels a scheduled release when resuming the thread', async () => {
+    vi.useFakeTimers();
+    const { backend, client } = createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    await backend.stop(session.sessionId);
+
+    await backend.start(createConfig({ sessionId: 'thread-1' }), [
+      { type: 'text', text: 'Follow up' },
+    ]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.request).not.toHaveBeenCalledWith(
+      'thread/unsubscribe',
+      expect.anything(),
+    );
   });
 
   it.each(['turn/completed', 'thread/status/changed'])(
@@ -2172,7 +2426,7 @@ function createBackend(
   const unsubscribe = vi.fn();
   const unsubscribeRequest = vi.fn();
   const unsubscribeError = vi.fn();
-  const request = vi.fn(async (method: string) => {
+  const request = vi.fn(async (method: string, _params?: unknown) => {
     if (method === 'thread/start' || method === 'thread/resume') {
       return (
         options.threadResult ?? { thread: { id: 'thread-1' }, id: 'thread-1' }
@@ -2183,6 +2437,12 @@ function createBackend(
     }
     if (method === 'model/list') {
       return options.modelListResult ?? {};
+    }
+    if (method === 'thread/read') {
+      return { thread: { status: { type: 'idle' } } };
+    }
+    if (method === 'thread/backgroundTerminals/list' || method === 'thread/list') {
+      return { data: [] };
     }
     return {};
   });

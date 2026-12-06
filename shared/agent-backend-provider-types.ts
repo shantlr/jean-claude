@@ -48,6 +48,7 @@ export interface AgentRunHandle {
   events: AsyncIterable<AgentEvent>;
   rootPid?: number;
   stop: () => Promise<void>;
+  cancelBackgroundWork?: () => Promise<void>;
   dispose: () => Promise<void>;
 }
 

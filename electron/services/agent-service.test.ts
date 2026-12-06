@@ -2300,6 +2300,35 @@ describe('agentService provider runtime', () => {
     );
   });
 
+  it('records each completed Codex turn before a follow-up separately', async () => {
+    taskStepRepositoryMock.findById.mockResolvedValue({
+      ...defaultStep,
+      agentBackend: 'codex',
+    });
+    const handle = createHandle({
+      events: [
+        { type: 'session-id', sessionId: 'codex-thread-1' },
+        ...['turn-1', 'turn-2'].map((turnId): AgentEvent => ({
+          type: 'result-update',
+          turnId,
+          result: { isError: false, usage: { inputTokens: 42, outputTokens: 0 } },
+        })),
+        completeEvent(),
+      ],
+    });
+    providerState.runStartImplementation = async () => handle;
+    await agentService.start('step-1');
+    await waitForAssertion(() => {
+      for (const turnId of ['turn-1', 'turn-2']) {
+        expect(usageTrackingServiceMock.recordUsage).toHaveBeenCalledWith(
+          expect.objectContaining({
+            sourceId: `agent-result-update:codex-thread-1:${turnId}`,
+          }),
+        );
+      }
+    });
+  });
+
   it('cleans up startup session when prompt resolution fails', async () => {
     stepServiceMock.resolveAndValidate
       .mockRejectedValueOnce(new Error('summary failed'))
@@ -2568,6 +2597,47 @@ describe('agentService provider runtime', () => {
 
     release();
     await startPromise;
+  });
+
+  it('keeps queued Codex prompts until an explicit stop has confirmed background cancellation', async () => {
+    taskStepRepositoryMock.findById.mockResolvedValue({
+      ...defaultStep,
+      agentBackend: 'codex',
+    });
+    const { handle } = createBackgroundWorkHandle();
+    const cancelBackgroundWork = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Background jobs still running'))
+      .mockResolvedValueOnce(undefined);
+    handle.cancelBackgroundWork = cancelBackgroundWork;
+    providerState.runStartImplementation = async () => handle;
+    providerState.promptSteeringAccepted = false;
+
+    const started = agentService.start('step-1');
+    await waitForAssertion(() => {
+      expect(agentService.getBackgroundTasks('step-1')).toHaveLength(1);
+    });
+    const prompt = [{ type: 'text', text: 'Follow up' }] as const;
+    const queued = agentService.queuePrompt('step-1', [...prompt]);
+
+    await expect(agentService.beginSendMessage('step-1', [...prompt]))
+      .rejects.toThrow('current run and queued prompts are still active');
+    expect(cancelBackgroundWork).not.toHaveBeenCalled();
+    expect(handle.stop).not.toHaveBeenCalled();
+
+    await expect(agentService.stop('step-1')).rejects.toThrow(
+      'Background jobs still running',
+    );
+    expect(agentService.getQueuedPrompts('step-1')).toMatchObject([
+      { id: queued.promptId },
+    ]);
+    expect(stepServiceMock.interruptStep).not.toHaveBeenCalled();
+    expect(handle.stop).not.toHaveBeenCalled();
+
+    await agentService.stop('step-1');
+    await started;
+    expect(handle.stop).toHaveBeenCalledOnce();
+    expect(agentService.getQueuedPrompts('step-1')).toEqual([]);
   });
 
   /**

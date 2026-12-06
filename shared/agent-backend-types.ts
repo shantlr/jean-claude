@@ -159,6 +159,7 @@ export interface AgentTaskContext {
 export interface AgentBackend {
   start(config: AgentBackendConfig, parts: PromptPart[]): Promise<AgentSession>;
   stop(sessionId: string): Promise<void>;
+  cancelBackgroundWork?(sessionId: string): Promise<void>;
   respondToPermission(
     sessionId: string,
     requestId: string,
@@ -202,9 +203,12 @@ export interface AgentBackend {
 // - Adds backend-only variants: 'question', 'mode-change'
 
 export type AgentEvent =
-  | Exclude<NormalizationEvent, { type: 'entry' }>
+  | Exclude<NormalizationEvent, { type: 'entry' | 'result-update' }>
   | (Extract<NormalizationEvent, { type: 'entry' }> & {
       rawMessageId: string | null;
+    })
+  | (Extract<NormalizationEvent, { type: 'result-update' }> & {
+      turnId?: string;
     })
   | { type: 'question'; request: NormalizedQuestionRequest }
   | { type: 'mode-change'; mode: InteractionMode }

@@ -2793,7 +2793,10 @@ class AgentService {
       case 'result-update': {
         const result = event.result;
         if (result.usage || result.cost) {
-          const sourceId = `agent-result-update:${session.sdkSessionId ?? session.runHandle?.runId ?? stepId}`;
+          const runId = session.sdkSessionId ?? session.runHandle?.runId ?? stepId;
+          const sourceId = event.turnId
+            ? `agent-result-update:${runId}:${event.turnId}`
+            : `agent-result-update:${runId}`;
           this.enqueueResultUpdateUsage(sourceId, {
             context: {
               feature: session.usageFeature,
@@ -3516,6 +3519,10 @@ class AgentService {
       return false;
     }
 
+    if (options?.reason !== 'restart' && session.runHandle?.cancelBackgroundWork) {
+      await session.runHandle.cancelBackgroundWork();
+    }
+
     session.stopRequested = true;
 
     // Restarting a step whose turn already finished (the process only lingers
@@ -3979,6 +3986,15 @@ class AgentService {
         if (continued) {
           completeRegistration();
           return continued;
+        }
+        if (
+          this.sessions.get(stepId) === activeSession &&
+          activeSession?.backendType === 'codex' &&
+          activeSession.backgroundTasks.length > 0
+        ) {
+          throw new Error(
+            'Codex could not accept this follow-up while background jobs are running. The current run and queued prompts are still active.',
+          );
         }
         await this.stop(stepId);
       }

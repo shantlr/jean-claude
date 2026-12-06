@@ -119,6 +119,10 @@ export class CodexJsonRpcClient {
     });
   }
 
+  get isClosed(): boolean {
+    return this.terminalError !== undefined;
+  }
+
   notify(method: string, params?: unknown): Promise<void> {
     const activeError = this.getInactiveError();
     if (activeError !== undefined) {

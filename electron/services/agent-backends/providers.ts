@@ -109,6 +109,10 @@ export function createRunCapability({
           return disposePromise;
         },
       };
+      if (backend.cancelBackgroundWork) {
+        const cancel = backend.cancelBackgroundWork.bind(backend);
+        handle.cancelBackgroundWork = () => cancel(session.sessionId);
+      }
 
       runBindings.set(handle, {
         backend,
