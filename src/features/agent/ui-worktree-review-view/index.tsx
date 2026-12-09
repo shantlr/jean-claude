@@ -56,6 +56,7 @@ import {
 import { commitIgnoreMatchPaths } from '@shared/commit-ignore';
 import { getFilesWithAnnotations } from '@/features/agent/ui-diff-annotation';
 import type { PromptImagePart } from '@shared/agent-backend-types';
+import { DiffSplitContext } from '@/features/agent/ui-diff-view/use-divider-resize';
 import { Separator } from '@/common/ui/separator';
 import { SummaryPanel } from '@/features/agent/ui-summary-panel';
 import { TaskTodoDropdown } from '@/features/task/ui-task-todo-dropdown';
@@ -78,7 +79,16 @@ const HEADER_HEIGHT_CLS = `h-[40px] shrink-0`;
 /** Stable empty set so a not-yet-loaded ignore file can't churn renders. */
 const EMPTY_PATH_SET: ReadonlySet<string> = new Set<string>();
 
-export function WorktreeReviewView({
+export function WorktreeReviewView(props: React.ComponentProps<typeof WorktreeReviewContent>) {
+  const split = useState(0.5);
+  return (
+    <DiffSplitContext.Provider value={split}>
+      <WorktreeReviewContent {...props} />
+    </DiffSplitContext.Provider>
+  );
+}
+
+function WorktreeReviewContent({
   taskId,
   projectId,
   selectedFilePath,

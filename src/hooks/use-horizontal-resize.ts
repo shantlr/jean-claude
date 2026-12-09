@@ -29,6 +29,7 @@ export function useHorizontalResize({
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
   const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || dragCleanupRef.current) return;
     e.preventDefault();
     setIsDragging(true);
 
@@ -55,6 +56,10 @@ export function useHorizontalResize({
       });
 
       const handleMouseMove = (moveEvent: MouseEvent | ReactMouseEvent) => {
+        if (!(moveEvent.buttons & 1)) {
+          handleMouseUp();
+          return;
+        }
         const delta = (moveEvent.clientX - startX) * directionMultiplier;
         const containerWidth = containerRef.current
           ? containerRef.current.offsetWidth
@@ -83,12 +88,12 @@ export function useHorizontalResize({
       dragCleanupRef.current = () => {
         updateWidth.cancel();
         document.removeEventListener('mousemove', handleMouseMove);
-        document.removeEventListener('mouseup', handleMouseUp);
+        document.removeEventListener('mouseup', handleMouseUp, true);
         window.removeEventListener('blur', handleWindowBlur);
         dragCleanupRef.current = null;
       };
       document.addEventListener('mousemove', handleMouseMove);
-      document.addEventListener('mouseup', handleMouseUp);
+      document.addEventListener('mouseup', handleMouseUp, true);
       window.addEventListener('blur', handleWindowBlur);
   };
 

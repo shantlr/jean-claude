@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 
 import { createRafScheduler } from '@/lib/raf-scheduler';
@@ -9,8 +9,13 @@ const FIXED_WIDTH_PX = 32 + 32 + 8;
 const MIN_FRACTION = 0.15;
 const MAX_FRACTION = 0.85;
 
+export const DiffSplitContext = createContext<
+  readonly [number, (fraction: number) => void] | null
+>(null);
+
 export function useDividerResize() {
-  const [leftFraction, setLeftFraction] = useState(0.5);
+  const localSplit = useState(0.5);
+  const [leftFraction, setLeftFraction] = useContext(DiffSplitContext) ?? localSplit;
   const [isDragging, setIsDragging] = useState(false);
   const tableRef = useRef<HTMLTableElement>(null);
   const dragCleanupRef = useRef<(() => void) | null>(null);
@@ -18,6 +23,7 @@ export function useDividerResize() {
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
   const handleDividerMouseDown = (e: ReactMouseEvent) => {
+    if (e.button !== 0 || dragCleanupRef.current) return;
     e.preventDefault();
     setIsDragging(true);
     let latestFraction: number | null = null;
@@ -31,6 +37,10 @@ export function useDividerResize() {
     });
 
     const handleMouseMove = (moveEvent: MouseEvent) => {
+      if (!(moveEvent.buttons & 1)) {
+        handleMouseUp();
+        return;
+      }
       if (!tableRef.current) return;
       const tableRect = tableRef.current.getBoundingClientRect();
       // Subtract fixed columns so fraction maps only to the content area
@@ -55,12 +65,12 @@ export function useDividerResize() {
     dragCleanupRef.current = () => {
       updateFraction.cancel();
       document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
+      document.removeEventListener('mouseup', handleMouseUp, true);
       window.removeEventListener('blur', handleWindowBlur);
       dragCleanupRef.current = null;
     };
     document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
+    document.addEventListener('mouseup', handleMouseUp, true);
     window.addEventListener('blur', handleWindowBlur);
   };
 

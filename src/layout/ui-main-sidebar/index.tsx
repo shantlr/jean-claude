@@ -1,60 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { createRafScheduler } from '@/lib/raf-scheduler';
+import { useHorizontalResize } from '@/hooks/use-horizontal-resize';
 import { FeedList } from '@/features/feed/ui-feed-list';
-import type { MouseEvent as ReactMouseEvent } from 'react';
 import { useSidebarWidth } from '@/stores/navigation';
 
 export const MAIN_SIDEBAR_HEADER_HEIGHT = 48;
 
 export function MainSidebar() {
   const { width, setWidth, minWidth, maxWidth } = useSidebarWidth();
-  const dragCleanupRef = useRef<(() => void) | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-
-  useEffect(() => () => dragCleanupRef.current?.(), []);
-
-  const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(true);
-
-    const startX = e.clientX;
-    const startWidth = width;
-    const target = e.currentTarget.parentElement;
-    let latestWidth: number | null = null;
-    const updateWidth = createRafScheduler((newWidth: number) => {
-      latestWidth = newWidth;
-      if (target) target.style.width = `${newWidth}px`;
-    });
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const delta = moveEvent.clientX - startX;
-      const newWidth = Math.min(
-        Math.max(startWidth + delta, minWidth),
-        maxWidth,
-      );
-      updateWidth.schedule(newWidth);
-    };
-
-    const handleMouseUp = () => {
-      updateWidth.flush();
-      if (latestWidth !== null) setWidth(latestWidth);
-      setIsDragging(false);
-      dragCleanupRef.current?.();
-    };
-    const handleWindowBlur = () => handleMouseUp();
-
-    dragCleanupRef.current = () => {
-      updateWidth.cancel();
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-      window.removeEventListener('blur', handleWindowBlur);
-      dragCleanupRef.current = null;
-    };
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-    window.addEventListener('blur', handleWindowBlur);
-  };
+  const { handleMouseDown, isDragging } = useHorizontalResize({
+    initialWidth: width,
+    minWidth,
+    maxWidth,
+    maxWidthFraction: 1,
+    onWidthChange: setWidth,
+  });
 
   return (
     <aside
