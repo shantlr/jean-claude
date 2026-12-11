@@ -1,4 +1,4 @@
-import { FileText, Loader2, Play, Square } from 'lucide-react';
+import { FileText, Loader2, Play, Smartphone, Square } from 'lucide-react';
 import { type MutableRefObject, useMemo, useState } from 'react';
 import clsx from 'clsx';
 
@@ -34,6 +34,7 @@ export function RunButton({
   onRunCommand,
   isLogsPaneOpen,
   dropdownRef,
+  logsTarget = 'commandLogs',
   showAvailabilityState = true,
 }: {
   taskId: string;
@@ -43,6 +44,7 @@ export function RunButton({
   onRunCommand: (runCommandIds: string[]) => void;
   isLogsPaneOpen: boolean;
   dropdownRef?: MutableRefObject<{ toggle: () => void } | null>;
+  logsTarget?: 'commandLogs' | 'mobileDev';
   /**
    * Renders the loading and error strips. Only turn this off where the host
    * surfaces a load failure itself — otherwise a failed command load leaves no
@@ -85,17 +87,21 @@ export function RunButton({
     );
   });
 
-  const hasLogEntries =
-    hasRunCommandLogEntries || (status?.commands.length ?? 0) > 0;
-  const logsButton = hasLogEntries ? (
+  const isMobileDev = logsTarget === 'mobileDev';
+  const showLogsButton =
+    isMobileDev || hasRunCommandLogEntries || (status?.commands.length ?? 0) > 0;
+  const logsLabel = isMobileDev ? 'Toggle Mobile Dev' : 'Open command logs';
+  const logsButton = showLogsButton ? (
     <Button
       onClick={onToggleLogs}
       variant={isLogsPaneOpen ? 'primary' : 'secondary'}
       size="xs"
-      icon={<FileText />}
-      aria-label="Open command logs"
-      title="Open command logs (⌘L)"
+      icon={isMobileDev ? <Smartphone /> : <FileText />}
+      aria-label={logsLabel}
+      aria-pressed={isMobileDev ? isLogsPaneOpen : undefined}
+      title={`${logsLabel} (⌘L)`}
     >
+      {isMobileDev && 'Mobile Dev'}
       <Kbd
         shortcut="cmd+l"
         className={clsx(
@@ -146,8 +152,12 @@ export function RunButton({
     ) : null;
   }
 
-  // Keep historical logs reachable after command configuration is removed.
-  if (menuItems.length === 0 && adHocRunningCommands.length === 0 && !hasLogEntries) {
+  // Keep logs and Mobile Dev reachable without configured commands.
+  if (
+    menuItems.length === 0 &&
+    adHocRunningCommands.length === 0 &&
+    !showLogsButton
+  ) {
     return null;
   }
 

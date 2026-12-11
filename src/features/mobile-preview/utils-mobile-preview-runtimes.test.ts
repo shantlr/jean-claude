@@ -8,8 +8,8 @@ import {
   deriveMobilePreviewRuntimes,
   resolveMobilePreviewRuntime,
 } from './utils-mobile-preview-runtimes';
+import { getProjectRootRunId, type RunStatus } from '@shared/run-command-types';
 import type { MobilePreviewProjectConfig, Project, Task } from '@shared/types';
-import type { RunStatus } from '@shared/run-command-types';
 
 function createProject({
   id,
@@ -111,7 +111,7 @@ function derive({
 }
 
 describe('mobile preview runtime index', () => {
-  it('includes only running commands with valid mobile dev-server IDs', () => {
+  it('includes only running task commands with valid mobile dev-server IDs', () => {
     const project = createProject({ id: 'project-1' });
     const task = createTask({ id: 'task-1', projectId: project.id });
 
@@ -119,6 +119,9 @@ describe('mobile preview runtime index', () => {
       tasks: [task],
       projects: [project],
       runCommandRunning: {
+        [getProjectRootRunId(project.id)]: createRunStatus([
+          { id: createMobileDevServerCommandId('project-root-app') },
+        ]),
         [task.id]: createRunStatus([
           { id: createMobileDevServerCommandId('apps/mobile') },
           { id: 'dev-server:web' },

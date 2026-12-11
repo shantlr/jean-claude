@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createMobileDevServerCommandId } from '../../shared/mobile-preview-runtime';
+import { getProjectRootRunId } from '../../shared/run-command-types';
 import { runCommand } from './mobile-preview-process';
 
 vi.mock('../database/repositories', () => ({
@@ -86,7 +87,10 @@ describe('mobilePreviewExpoLaunchService', () => {
     });
   });
 
-  it('requests current Expo endpoint and opens returned URL on exact device', async () => {
+  it.each([
+    { taskId: params.taskId, worktreePath: '/worktree' },
+    { taskId: getProjectRootRunId(params.projectId), worktreePath: null },
+  ])('opens the returned Expo URL on the exact device for $taskId', async ({ taskId, worktreePath }) => {
     deps.fetch.mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -99,11 +103,16 @@ describe('mobilePreviewExpoLaunchService', () => {
     );
     const service = createMobilePreviewExpoLaunchService(deps);
 
-    await expect(service.launch(params)).resolves.toEqual({
+    await expect(service.launch({ ...params, taskId })).resolves.toEqual({
       url: 'exp://127.0.0.1:19001',
       runtime: 'default',
       appId: '@example/mobile',
     });
+    expect(deps.resolveTaskRoot).toHaveBeenCalledWith({
+      projectPath: '/project',
+      worktreePath,
+    });
+    expect(deps.getRunStatus).toHaveBeenCalledWith(taskId);
 
     const [requestUrl, requestInit] = deps.fetch.mock.calls[0];
     const url = new URL(String(requestUrl));

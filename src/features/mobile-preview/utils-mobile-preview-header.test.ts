@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { getProjectRootRunId, type RunStatus } from '@shared/run-command-types';
 import { createMobileDevServerCommandId } from '@/lib/mobile-preview-runtime';
 import { getMobilePreviewHeaderState } from './utils-mobile-preview-header';
 import type { Project } from '@shared/types';
-import type { RunStatus } from '@shared/run-command-types';
 
 function createStatus(
   commands: Array<{ id: string; status: 'running' | 'stopped' | 'errored' }>,
@@ -20,10 +20,13 @@ function createStatus(
 }
 
 describe('mobile preview header state', () => {
-  it('counts only running mobile dev servers', () => {
+  it('counts only running task mobile dev servers', () => {
     const state = getMobilePreviewHeaderState({
       projects: [],
       runCommandRunning: {
+        [getProjectRootRunId('project-1')]: createStatus([
+          { id: createMobileDevServerCommandId('.'), status: 'running' },
+        ]),
         'task-1': createStatus([
           { id: createMobileDevServerCommandId('.'), status: 'running' },
           { id: 'mobile-build:app:ios:device', status: 'running' },

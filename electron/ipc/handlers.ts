@@ -544,6 +544,7 @@ import { ProjectMcpOverrideRepository } from '../database/repositories/project-m
 import { ProjectRunConfigRepository } from '../database/repositories/project-run-config';
 import { regenerateProjectSummary } from '../services/project-summary-generation-service';
 import { resolveAiSkillSlot } from '../services/ai-skill-slot-resolver';
+import { resolveMobileRunWorktree } from '../services/mobile-preview-path-resolver';
 import { runCommandService } from '../services/run-command-service';
 import { runReloadPreviewCommand } from '../services/reload-preview-service';
 import { setAppSetting } from './set-app-setting';
@@ -6320,16 +6321,15 @@ export function registerIpcHandlers() {
   ipcMain.handle(
     'mobilePreview:getAndroidAppStatus',
     async (_, params: MobilePreviewAndroidAppStatusParams) => {
-      const [project, task] = await Promise.all([
-        ProjectRepository.findById(params.projectId),
-        TaskRepository.findById(params.taskId),
-      ]);
+      const project = await ProjectRepository.findById(params.projectId);
       if (!project) throw new Error('Project not found');
-      if (!task || task.projectId !== project.id) {
-        throw new Error('Task not found for project');
-      }
+      const worktreePath = await resolveMobileRunWorktree({
+        projectId: project.id,
+        taskId: params.taskId,
+        findTaskById: TaskRepository.findById,
+      });
       return mobilePreviewAndroidAppService.getAndroidAppStatus({
-        projectPath: task.worktreePath ?? project.path,
+        projectPath: worktreePath ?? project.path,
         androidProjectPath: params.androidProjectPath,
         deviceId: params.deviceId,
       });
@@ -6338,16 +6338,15 @@ export function registerIpcHandlers() {
   ipcMain.handle(
     'mobilePreview:restartAndroidApp',
     async (_, params: MobilePreviewAndroidAppRestartParams) => {
-      const [project, task] = await Promise.all([
-        ProjectRepository.findById(params.projectId),
-        TaskRepository.findById(params.taskId),
-      ]);
+      const project = await ProjectRepository.findById(params.projectId);
       if (!project) throw new Error('Project not found');
-      if (!task || task.projectId !== project.id) {
-        throw new Error('Task not found for project');
-      }
+      const worktreePath = await resolveMobileRunWorktree({
+        projectId: project.id,
+        taskId: params.taskId,
+        findTaskById: TaskRepository.findById,
+      });
       return mobilePreviewAndroidAppService.restartAndroidApp({
-        projectPath: task.worktreePath ?? project.path,
+        projectPath: worktreePath ?? project.path,
         androidProjectPath: params.androidProjectPath,
         deviceId: params.deviceId,
       });

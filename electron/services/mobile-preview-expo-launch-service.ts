@@ -12,6 +12,7 @@ import type { RunStatus } from '../../shared/run-command-types';
 
 import { ProjectRepository, TaskRepository } from '../database/repositories';
 import {
+  resolveMobileRunWorktree,
   resolvePathInsideRoot,
   resolveTrustedTaskRoot,
 } from './mobile-preview-path-resolver';
@@ -855,19 +856,18 @@ export function createMobilePreviewExpoLaunchService(deps: {
       latestRequestIds.set(ownerKey, params.requestId);
       try {
         signal.throwIfAborted();
-        const [project, task] = await Promise.all([
-          deps.findProjectById(params.projectId),
-          deps.findTaskById(params.taskId),
-        ]);
+        const project = await deps.findProjectById(params.projectId);
         if (!project) throw new Error('Project not found');
-        if (!task || task.projectId !== project.id) {
-          throw new Error('Task not found for project');
-        }
+        const worktreePath = await resolveMobileRunWorktree({
+          projectId: project.id,
+          taskId: params.taskId,
+          findTaskById: deps.findTaskById,
+        });
         signal.throwIfAborted();
 
         const rootPath = await deps.resolveTaskRoot({
           projectPath: project.path,
-          worktreePath: task.worktreePath,
+          worktreePath,
         });
         const appPath = await deps.resolveAppPath({
           rootPath,

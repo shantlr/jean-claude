@@ -2,7 +2,7 @@ import {
   isMobilePreviewProjectEnabled,
   type Project,
 } from '@shared/types';
-import type { RunStatus } from '@shared/run-command-types';
+import { parseProjectRootRunId, type RunStatus } from '@shared/run-command-types';
 
 import { parseMobileDevServerCommandId } from '@/lib/mobile-preview-runtime';
 
@@ -14,7 +14,8 @@ export function getMobilePreviewHeaderState({
   runCommandRunning: Readonly<Record<string, RunStatus>>;
 }) {
   let runningCount = 0;
-  for (const status of Object.values(runCommandRunning)) {
+  for (const [taskId, status] of Object.entries(runCommandRunning)) {
+    if (parseProjectRootRunId(taskId)) continue;
     for (const command of status.commands) {
       if (
         command.status === 'running' &&

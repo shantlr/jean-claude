@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getProjectRootRunId } from '../../shared/run-command-types';
+
 vi.mock('../database/repositories', () => ({
   ProjectRepository: { findById: vi.fn() },
   TaskRepository: { findById: vi.fn() },
@@ -87,6 +89,33 @@ describe('mobilePreviewIosAppService', () => {
       packageManager: 'pnpm',
       signal: expect.any(AbortSignal),
     });
+  });
+
+  it('resolves the project checkout for project-root requests', async () => {
+    const service = createMobilePreviewIosAppService(deps);
+
+    await service.getIosAppStatus({
+      ...params,
+      taskId: getProjectRootRunId(params.projectId),
+    });
+
+    expect(deps.findTaskById).not.toHaveBeenCalled();
+    expect(deps.resolveTaskRoot).toHaveBeenCalledWith({
+      projectPath: '/project',
+      worktreePath: null,
+    });
+  });
+
+  it('rejects project-root requests for a different project', async () => {
+    const service = createMobilePreviewIosAppService(deps);
+
+    await expect(
+      service.getIosAppStatus({
+        ...params,
+        taskId: getProjectRootRunId('other-project'),
+      }),
+    ).rejects.toThrow('Task not found for project');
+    expect(deps.resolveTaskRoot).not.toHaveBeenCalled();
   });
 
   it('passes trusted project config to restart and ignores renderer overrides', async () => {

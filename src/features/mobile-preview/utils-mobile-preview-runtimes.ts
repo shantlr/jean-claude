@@ -1,4 +1,8 @@
-import type { CommandRunStatus, RunStatus } from '@shared/run-command-types';
+import {
+  type CommandRunStatus,
+  parseProjectRootRunId,
+  type RunStatus,
+} from '@shared/run-command-types';
 import {
   createMobilePreviewRuntimeKey,
   parseMobileDevServerCommandId,
@@ -156,6 +160,8 @@ export function deriveMobilePreviewRuntimes({
   const tasksWithRunningRuntime = new Set<string>();
 
   for (const [taskId, status] of Object.entries(runCommandRunning)) {
+    // The full preview workspace attaches to task runtimes only.
+    if (parseProjectRootRunId(taskId)) continue;
     const task = taskById.get(taskId);
     const project = task ? projectById.get(task.projectId) : undefined;
 

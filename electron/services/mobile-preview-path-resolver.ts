@@ -3,7 +3,30 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { realpath } from 'node:fs/promises';
 
+import { parseProjectRootRunId } from '../../shared/run-command-types';
+
 const execFileAsync = promisify(execFile);
+
+export async function resolveMobileRunWorktree({
+  projectId,
+  taskId,
+  findTaskById,
+}: {
+  projectId: string;
+  taskId: string;
+  findTaskById: (
+    id: string,
+  ) => Promise<{ projectId: string; worktreePath: string | null } | undefined>;
+}): Promise<string | null> {
+  const rootProjectId = parseProjectRootRunId(taskId);
+  if (rootProjectId === projectId) return null;
+
+  const task = rootProjectId ? undefined : await findTaskById(taskId);
+  if (!task || task.projectId !== projectId) {
+    throw new Error('Task not found for project');
+  }
+  return task.worktreePath;
+}
 
 function isSameOrChildPath(rootPath: string, targetPath: string): boolean {
   const relativePath = relative(rootPath, targetPath);
