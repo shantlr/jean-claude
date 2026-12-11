@@ -43,6 +43,7 @@ import { MobileDevPane } from '@/features/task/ui-task-panel/mobile-dev-pane';
 import { ProjectLogoBackground } from '@/features/project/ui-project-logo';
 import { ProjectTerminal } from '@/features/project/ui-project-terminal';
 import { RunButton } from '@/features/agent/ui-run-button';
+import { useProjectPane } from '@/stores/navigation';
 import { setMobileDevPaneSelectedLogTab } from '@/stores/mobile-dev-pane';
 import { SyncBar } from './sync-bar';
 import { TasksRail } from './tasks-rail';
@@ -334,7 +335,8 @@ export function ProjectPanel({
 
   const [query, setQuery] = useState('');
   const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
-  const [selectedHash, setSelectedHash] = useState<string | null>(null);
+  const { pane, setPane } = useProjectPane(projectId);
+  const selectedHash = typeof pane === 'object' ? pane?.hash ?? null : null;
   /** Explicit branch pick from the row's ref menu; see `focusedRef` below. */
   const [refOverride, setRefOverride] = useState<string | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -344,9 +346,7 @@ export function ProjectPanel({
   // project — the same one the running-commands overlay uses for favorites, so
   // a command started here shows up there (and vice versa) rather than twice.
   const runTaskId = getProjectRootRunId(projectId);
-  const [logsPane, setLogsPane] = useState<'commandLogs' | 'mobileDev' | null>(
-    null,
-  );
+  const logsPane = pane === 'commandLogs' || pane === 'mobileDev' ? pane : null;
   const mobileDevEnabled = isMobilePreviewProjectEnabled(
     project?.mobilePreviewConfig,
   );
@@ -356,7 +356,7 @@ export function ProjectPanel({
   const [selectedCommandId, setSelectedCommandId] = useState<string | null>(
     null,
   );
-  const [isTerminalOpen, setIsTerminalOpen] = useState(false);
+  const isTerminalOpen = pane === 'terminal';
   const runDropdownRef = useRef<{ toggle: () => void } | null>(null);
   // The run dropdown renders nothing without configured commands, so offering
   // its shortcut would be a command palette entry that silently does nothing.
@@ -382,33 +382,15 @@ export function ProjectPanel({
   // the right column. Opening one closes the others so every action has a
   // visible effect — otherwise ⌘L behind an open commit diff would look like a
   // dead key.
-  const openLogsPane = (pane: NonNullable<typeof logsPane>) => {
-    setSelectedHash(null);
-    setIsTerminalOpen(false);
-    setLogsPane(pane);
-  };
-  // Clearing the commit only belongs on the opening path: closing the logs
-  // reveals the tasks rail, and discarding a commit the user never saw behind
-  // the pane would be a side effect with nothing to show for it.
-  const toggleLogsPane = (pane: NonNullable<typeof logsPane>) => {
-    if (visibleLogsPane === pane) {
-      setLogsPane(null);
-      return;
-    }
-    openLogsPane(pane);
+  const toggleLogsPane = (target: NonNullable<typeof logsPane>) => {
+    setPane(visibleLogsPane === target ? null : target);
   };
 
   // Unmounting the terminal only detaches the view; the shell keeps running in
   // the main process, so toggling it closed is cheap and loses nothing.
   const toggleTerminal = useCallback(() => {
-    if (isTerminalOpen) {
-      setIsTerminalOpen(false);
-      return;
-    }
-    setSelectedHash(null);
-    setLogsPane(null);
-    setIsTerminalOpen(true);
-  }, [isTerminalOpen]);
+    setPane(isTerminalOpen ? null : 'terminal');
+  }, [isTerminalOpen, setPane]);
 
   // Every keystroke would otherwise run a fresh `git log` over the whole
   // repository; the field itself stays responsive because only the query that
@@ -485,7 +467,7 @@ export function ProjectPanel({
       selectedHash !== null && {
         label: 'Close Commit Diff',
         shortcut: 'escape',
-        handler: () => setSelectedHash(null),
+        handler: () => setPane(null),
         hideInCommandPalette: true,
       },
       // Escape closes the pane rather than leaving the project entirely. The
@@ -496,7 +478,7 @@ export function ProjectPanel({
           visibleLogsPane === 'mobileDev' ? 'Close Mobile Dev' : 'Close Command Logs',
         // Static label for scripts/list-shortcuts.mjs: label: 'Close Mobile Dev / Command Logs'
         shortcut: 'escape',
-        handler: () => setLogsPane(null),
+        handler: () => setPane(null),
         hideInCommandPalette: true,
       },
       status?.isGitRepository !== false && {
@@ -555,7 +537,7 @@ export function ProjectPanel({
           if (document.activeElement?.closest('[data-project-terminal]')) {
             return false;
           }
-          setIsTerminalOpen(false);
+          setPane(null);
           return true;
         },
         hideInCommandPalette: true,
@@ -645,7 +627,7 @@ export function ProjectPanel({
               } else {
                 setSelectedCommandId(first ?? null);
               }
-              openLogsPane(preferredLogsPane);
+              setPane(preferredLogsPane);
             }}
           />
         }
@@ -693,19 +675,15 @@ export function ProjectPanel({
             onFocusRef={({ hash, refKey }) => {
               // Picking a branch on a row that is not open also opens it —
               // otherwise the choice would have nowhere to show itself.
-              setSelectedHash(hash);
+              setPane({ hash });
               setRefOverride(refKey);
-              setLogsPane(null);
-              setIsTerminalOpen(false);
             }}
             onSelectCommit={(commit) => {
               // Clicking the open commit again closes the pane, so the rail can
               // be brought back without reaching for the Close button.
-              setSelectedHash((current) =>
-                current === commit.hash ? null : commit.hash,
+              setPane(
+                selectedHash === commit.hash ? null : { hash: commit.hash },
               );
-              setLogsPane(null);
-              setIsTerminalOpen(false);
             }}
           />
         ) : (
@@ -738,7 +716,7 @@ export function ProjectPanel({
                   otherRefCount: refGroups.length - 1,
                 }
               }
-              onClose={() => setSelectedHash(null)}
+              onClose={() => setPane(null)}
             />
           ) : visibleLogsPane === 'mobileDev' ? (
             <MobileDevPane
@@ -747,7 +725,7 @@ export function ProjectPanel({
               projectId={projectId}
               projectPath={project.path}
               mobilePreviewConfig={project.mobilePreviewConfig}
-              onClose={() => setLogsPane(null)}
+              onClose={() => setPane(null)}
             />
           ) : visibleLogsPane === 'commandLogs' ? (
             <CommandLogsPane
@@ -756,13 +734,13 @@ export function ProjectPanel({
               workingDir={project.path}
               selectedCommandId={selectedCommandId}
               onSelectCommand={setSelectedCommandId}
-              onClose={() => setLogsPane(null)}
+              onClose={() => setPane(null)}
             />
           ) : isTerminalOpen ? (
             <ProjectTerminal
               projectId={projectId}
               cwd={project.path}
-              onClose={() => setIsTerminalOpen(false)}
+              onClose={() => setPane(null)}
             />
           ) : (
             <TasksRail projectId={projectId} />

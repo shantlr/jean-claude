@@ -274,7 +274,11 @@ export type LastLocation =
   | { type: 'all'; taskId: string | null }
   | { type: 'none' };
 
+type ProjectPane = 'terminal' | 'commandLogs' | 'mobileDev' | { hash: string } | null;
+
 interface NavigationState {
+  projectPanes: Record<string, ProjectPane>;
+  setProjectPane: (projectId: string, pane: ProjectPane) => void;
   // App-level: last visited location (project or All Tasks)
   lastLocation: LastLocation;
 
@@ -431,6 +435,10 @@ const useStore = create<NavigationState>()(
       lastLocation: { type: 'none' } as LastLocation,
       diffFileTreeWidth: DEFAULT_DIFF_FILE_TREE_WIDTH,
       sidebarWidth: DEFAULT_SIDEBAR_WIDTH,
+      projectPanes: {},
+      setProjectPane: (projectId, pane) => set((state) => ({
+        projectPanes: { ...state.projectPanes, [projectId]: pane },
+      })),
       debugMessagesPaneWidth: DEFAULT_DEBUG_MESSAGES_PANE_WIDTH,
       fileExplorerTreeWidth: DEFAULT_FILE_EXPLORER_TREE_WIDTH,
       fileExplorerPaneWidth: DEFAULT_FILE_EXPLORER_PANE_WIDTH,
@@ -1949,4 +1957,11 @@ export function useSnippetsRailWidth() {
     minWidth: MIN_SNIPPETS_RAIL_WIDTH,
     maxWidth: MAX_SNIPPETS_RAIL_WIDTH,
   };
+}
+
+export function useProjectPane(projectId: string) {
+  const pane = useStore((state) => state.projectPanes[projectId] ?? null);
+  const updatePane = useStore((state) => state.setProjectPane);
+  const setPane = useCallback((value: ProjectPane) => updatePane(projectId, value), [projectId, updatePane]);
+  return { pane, setPane };
 }
