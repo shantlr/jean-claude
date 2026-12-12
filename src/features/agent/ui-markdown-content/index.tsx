@@ -371,6 +371,66 @@ function getLocalFileLinkAction({
   return hasFilePreview ? 'file-preview' : null;
 }
 
+// Lets inline code know it is already inside a link, so it never nests a
+// second interactive element (and a second click action) inside the <a>.
+const InsideLinkContext = React.createContext(false);
+
+// Roots that are real filesystem locations. A bare `/images/logo.png` is far
+// more likely a web route / public asset than a local file.
+const LOCAL_IMAGE_ROOT = /^(?:\/(?:tmp|private|Users|home|var|Volumes|opt|mnt|root)\/|[a-z]:[\\/])/i;
+
+/** Absolute local image path written as inline code, e.g. `/tmp/x/shot.png`. */
+function getInlineImagePath(text: string): string | null {
+  const path = text.trim();
+  if (!path || /\s/.test(path) || !LOCAL_IMAGE_ROOT.test(path)) return null;
+  return getLocalFileLinkAction({ path, hasFilePreview: false }) ===
+    'image-modal'
+    ? path
+    : null;
+}
+
+/**
+ * Inline code chip that opens the image preview. Stays a selectable <code>
+ * (not a <button>) so the path can still be drag-selected and copied.
+ */
+function InlineImagePathCode({
+  path,
+  onImageOpen,
+}: {
+  path: string;
+  onImageOpen: (image: { src: string; alt: string }) => void;
+}) {
+  const insideLink = React.useContext(InsideLinkContext);
+  const className =
+    'border-line-soft bg-bg-2 text-acc-ink rounded border px-1.5 py-0.5 font-mono text-[11.5px]';
+  if (insideLink) return <code className={className}>{path}</code>;
+
+  const open = () =>
+    openLocalFileLink({ action: 'image-modal', path, onImageOpen });
+
+  return (
+    <code
+      role="button"
+      tabIndex={0}
+      title={`Preview ${path}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        // A drag-selection ending on the chip should copy, not open.
+        if (window.getSelection()?.toString()) return;
+        open();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        open();
+      }}
+      className={`${className} hover:text-ink-0 hover:border-acc-ink cursor-pointer select-text transition-colors`}
+    >
+      {path}
+    </code>
+  );
+}
+
 function openLocalFileLink({
   action,
   path,
@@ -396,7 +456,7 @@ function openLocalFileLink({
       .getImageUrl(path)
       .then((src) => {
         if (src) {
-          onImageOpen({ src, alt: path.split('/').pop() ?? path });
+          onImageOpen({ src, alt: path.split(/[\\/]/).pop() || path });
         } else {
           showOpenError(`Image not found: ${path}`);
         }
@@ -1586,6 +1646,18 @@ export function MarkdownContent({
                     (typeof children !== 'string' || !children.includes('\n'));
 
                   if (isInline) {
+                    if (typeof children === 'string') {
+                      const imagePath = getInlineImagePath(children);
+                      if (imagePath) {
+                        return (
+                          <InlineImagePathCode
+                            path={imagePath}
+                            onImageOpen={setSelectedImage}
+                          />
+                        );
+                      }
+                    }
+
                     return (
                       <code
                         className="border-line-soft bg-bg-2 text-acc-ink rounded border px-1.5 py-0.5 font-mono text-[11.5px]"
@@ -1618,7 +1690,7 @@ export function MarkdownContent({
                   if (href?.startsWith('azure-devops-mention:')) {
                     return (
                       <span className="text-acc-ink font-medium">
-                        {children}
+                        <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
                       </span>
                     );
                   }
@@ -1647,7 +1719,7 @@ export function MarkdownContent({
                         }}
                         className="text-acc-ink border-acc-line hover:text-ink-0 hover:border-acc-ink cursor-pointer border-b no-underline transition-colors"
                       >
-                        {children}
+                        <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
                       </a>
                     );
                   }
@@ -1677,7 +1749,7 @@ export function MarkdownContent({
                       rel="noopener noreferrer"
                       className="text-acc-ink border-acc-line hover:text-ink-0 hover:border-acc-ink border-b no-underline transition-colors"
                     >
-                      {children}
+                      <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
                     </a>
                   );
                 },

@@ -16,8 +16,16 @@ vi.mock('@/stores/toasts', () => ({
 }));
 
 vi.mock('@/common/ui/image-preview-modal', () => ({
-  ImagePreviewModal: ({ imageUrl }: { imageUrl: string }) => (
-    <div data-testid="image-modal">{imageUrl}</div>
+  ImagePreviewModal: ({
+    imageUrl,
+    title,
+  }: {
+    imageUrl: string;
+    title: string;
+  }) => (
+    <div data-testid="image-modal" data-title={title}>
+      {imageUrl}
+    </div>
   ),
 }));
 
@@ -78,6 +86,50 @@ describe('MarkdownContent local file links', () => {
       document.querySelector('[data-testid="image-modal"]')?.textContent,
     ).toBe('jc-local-image://image/abc');
     expect(openPath).not.toHaveBeenCalled();
+  });
+
+  it('opens absolute image paths written as inline code in the modal', async () => {
+    getImageUrl.mockResolvedValue('jc-local-image://image/inline');
+
+    render('Sheet: `/tmp/study8/sheet.png`');
+    const button = container.querySelector<HTMLElement>('code[role="button"]');
+    expect(button?.textContent).toBe('/tmp/study8/sheet.png');
+    await act(async () => {
+      button!.click();
+    });
+
+    expect(getImageUrl).toHaveBeenCalledWith('/tmp/study8/sheet.png');
+    expect(
+      document.querySelector('[data-testid="image-modal"]')?.textContent,
+    ).toBe('jc-local-image://image/inline');
+  });
+
+  it('leaves relative, non-image and web-route inline code untouched', () => {
+    render('`src/shot.png`, `/tmp/notes.txt` and `/images/logo.png`');
+    expect(container.querySelector('[role="button"]')).toBeNull();
+  });
+
+  it('does not nest a preview control inside an existing link', () => {
+    render('[`/tmp/shot.png`](https://example.com/report)');
+    const link = container.querySelector('a');
+    expect(link?.querySelector('code')?.textContent).toBe('/tmp/shot.png');
+    expect(link?.querySelector('[role="button"]')).toBeNull();
+  });
+
+  it('uses the file name as the title for Windows paths', async () => {
+    getImageUrl.mockResolvedValue('jc-local-image://image/win');
+    render('`C:\\Users\\me\\shot.png`');
+    const chip = container.querySelector<HTMLElement>('code[role="button"]');
+    expect(chip?.getAttribute('title')).toBe('Preview C:\\Users\\me\\shot.png');
+    await act(async () => {
+      chip!.click();
+    });
+    expect(getImageUrl).toHaveBeenCalledWith('C:\\Users\\me\\shot.png');
+    expect(
+      document
+        .querySelector('[data-testid="image-modal"]')
+        ?.getAttribute('data-title'),
+    ).toBe('shot.png');
   });
 
   it('shows an error toast when the image cannot be served', async () => {
