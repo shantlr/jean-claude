@@ -353,6 +353,15 @@ function getContinueReferenceStep({
   return null;
 }
 
+// A step can be resumed with "continue" when it stopped mid-session: either
+// interrupted (user stop / app shutdown) or errored after the session was
+// established (e.g. network drop -> "API Error: Can't reach the API server").
+// Errored steps without a session failed to start and get "Retry" instead.
+function isContinuableStep(step: TaskStep): boolean {
+  if (step.status === 'interrupted') return true;
+  return step.status === 'errored' && !!step.sessionId;
+}
+
 function getInterruptedContinueStep({
   steps,
   activeStep,
@@ -360,10 +369,10 @@ function getInterruptedContinueStep({
   steps: TaskStep[];
   activeStep?: TaskStep | null;
 }): TaskStep | null {
-  if (activeStep?.status === 'interrupted') return activeStep;
+  if (activeStep && isContinuableStep(activeStep)) return activeStep;
 
   return steps.reduce<TaskStep | null>((latest, step) => {
-    if (step.status !== 'interrupted') return latest;
+    if (!isContinuableStep(step)) return latest;
     if (!latest || step.updatedAt > latest.updatedAt) return step;
     return latest;
   }, null);
@@ -2188,7 +2197,7 @@ export function TaskPanel({ taskId }: { taskId: string }) {
         message:
           error instanceof Error
             ? error.message
-            : 'Failed to continue interrupted step',
+            : 'Failed to continue step',
       });
     } finally {
       setContinuingInterruptedStepId(null);
@@ -2697,8 +2706,9 @@ export function TaskPanel({ taskId }: { taskId: string }) {
   const canContinueInterruptedStep =
     !isAgentBusy &&
     !isSkillCreationTask &&
-    task.status === 'interrupted' &&
-    activeStep?.status === 'interrupted' &&
+    (task.status === 'interrupted' || task.status === 'errored') &&
+    !!activeStep &&
+    isContinuableStep(activeStep) &&
     !!interruptedStep &&
     interruptedStep.id === activeStep.id &&
     continuingInterruptedStepId === null;
@@ -3346,7 +3356,7 @@ export function TaskPanel({ taskId }: { taskId: string }) {
                         size="sm"
                         icon={<Play />}
                         onClick={handleContinueInterruptedStep}
-                        title="Continue interrupted step"
+                        title="Resume this session by sending continue"
                       >
                         Continue
                       </Button>
