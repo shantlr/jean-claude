@@ -354,21 +354,50 @@ function showOpenError(message: string) {
 type LocalFileLinkAction = 'image-modal' | 'default-app' | 'file-preview';
 
 /**
+ * Resolves a relative path against `localPathRoot` (e.g. the task's worktree),
+ * or returns null when it can't be made absolute. Home-relative (`~/…`) and
+ * parent-traversal (`../…`) paths are rejected: they don't live in the root.
+ */
+function toAbsoluteLocalPath({
+  path,
+  localPathRoot,
+}: {
+  path: string;
+  localPathRoot: string | null | undefined;
+}): string | null {
+  if (isAbsoluteLocalPath(path)) return path;
+  if (!localPathRoot || path.startsWith('~')) return null;
+  if (path.split(/[\\/]/).includes('..')) return null;
+  const root = localPathRoot.replace(/[\\/]+$/, '');
+  const joined = `${root}/${path.replace(/^\.[\\/]/, '')}`;
+  // Windows roots get one consistent separator.
+  return /^[a-z]:\\/i.test(localPathRoot) ? joined.replace(/\//g, '\\') : joined;
+}
+
+/**
  * Decides how a local file link opens, or null to leave it un-intercepted.
- * Relative paths can only be resolved by the host (task panel → project
- * root), so images/media need an absolute path to open from here.
+ * Images/media open from here, so they need an absolute path — either written
+ * that way or resolvable via `localPathRoot`. Code files go to the host's file
+ * preview, which resolves relative paths itself.
  */
 function getLocalFileLinkAction({
   path,
   hasFilePreview,
+  localPathRoot,
 }: {
   path: string;
   hasFilePreview: boolean;
-}): LocalFileLinkAction | null {
-  const isAbsolute = isAbsoluteLocalPath(path);
-  if (isImagePath(path)) return isAbsolute ? 'image-modal' : null;
-  if (isDefaultAppFile(path)) return isAbsolute ? 'default-app' : null;
-  return hasFilePreview ? 'file-preview' : null;
+  localPathRoot?: string | null;
+}): { action: LocalFileLinkAction; path: string } | null {
+  if (isImagePath(path) || isDefaultAppFile(path)) {
+    const absolutePath = toAbsoluteLocalPath({ path, localPathRoot });
+    if (!absolutePath) return null;
+    return {
+      action: isImagePath(path) ? 'image-modal' : 'default-app',
+      path: absolutePath,
+    };
+  }
+  return hasFilePreview ? { action: 'file-preview', path } : null;
 }
 
 // Lets inline code know it is already inside a link, so it never nests a
@@ -379,14 +408,28 @@ const InsideLinkContext = React.createContext(false);
 // more likely a web route / public asset than a local file.
 const LOCAL_IMAGE_ROOT = /^(?:\/(?:tmp|private|Users|home|var|Volumes|opt|mnt|root)\/|[a-z]:[\\/])/i;
 
-/** Absolute local image path written as inline code, e.g. `/tmp/x/shot.png`. */
-function getInlineImagePath(text: string): string | null {
+// Relative path with a directory, like `tasks/x/shot.png` or `./shot.png`.
+// A bare `logo.png` or an alias like `@/assets/x.png` is too ambiguous to
+// resolve against the root, so it stays plain code.
+const RELATIVE_PATH = /^(?:\.\/[\w.-][\w.\-/]*|[\w-][\w.-]*\/[\w.\-/]+)$/;
+
+/**
+ * Local image path written as inline code: absolute (`/tmp/x/shot.png`), or
+ * relative (`tasks/x/shot.png`) when `localPathRoot` can resolve it.
+ * Returns the absolute path to open, or null.
+ */
+function getInlineImagePath({
+  text,
+  localPathRoot,
+}: {
+  text: string;
+  localPathRoot: string | null | undefined;
+}): string | null {
   const path = text.trim();
-  if (!path || /\s/.test(path) || !LOCAL_IMAGE_ROOT.test(path)) return null;
-  return getLocalFileLinkAction({ path, hasFilePreview: false }) ===
-    'image-modal'
-    ? path
-    : null;
+  if (!path || /\s/.test(path) || !isImagePath(path)) return null;
+  if (LOCAL_IMAGE_ROOT.test(path)) return path;
+  if (!localPathRoot || !RELATIVE_PATH.test(path)) return null;
+  return toAbsoluteLocalPath({ path, localPathRoot });
 }
 
 /**
@@ -395,15 +438,17 @@ function getInlineImagePath(text: string): string | null {
  */
 function InlineImagePathCode({
   path,
+  label,
   onImageOpen,
 }: {
   path: string;
+  label: string;
   onImageOpen: (image: { src: string; alt: string }) => void;
 }) {
   const insideLink = React.useContext(InsideLinkContext);
   const className =
     'border-line-soft bg-bg-2 text-acc-ink rounded border px-1.5 py-0.5 font-mono text-[11.5px]';
-  if (insideLink) return <code className={className}>{path}</code>;
+  if (insideLink) return <code className={className}>{label}</code>;
 
   const open = () =>
     openLocalFileLink({ action: 'image-modal', path, onImageOpen });
@@ -426,7 +471,7 @@ function InlineImagePathCode({
       }}
       className={`${className} hover:text-ink-0 hover:border-acc-ink cursor-pointer select-text transition-colors`}
     >
-      {path}
+      {label}
     </code>
   );
 }
@@ -1525,6 +1570,7 @@ export function MarkdownContent({
   truncateToChars,
   extractedContent,
   renderMermaid = false,
+  localPathRoot,
 }: {
   content: string;
   onFilePathClick?: (
@@ -1539,6 +1585,8 @@ export function MarkdownContent({
   truncateToChars?: number;
   extractedContent?: ExtractedMarkdownContent;
   renderMermaid?: boolean;
+  /** Root for resolving relative image paths (e.g. the task worktree). */
+  localPathRoot?: string | null;
 }) {
   const [selectedImage, setSelectedImage] = useState<{
     src: string;
@@ -1647,11 +1695,15 @@ export function MarkdownContent({
 
                   if (isInline) {
                     if (typeof children === 'string') {
-                      const imagePath = getInlineImagePath(children);
+                      const imagePath = getInlineImagePath({
+                        text: children,
+                        localPathRoot,
+                      });
                       if (imagePath) {
                         return (
                           <InlineImagePathCode
                             path={imagePath}
+                            label={children}
                             onImageOpen={setSelectedImage}
                           />
                         );
@@ -1700,6 +1752,7 @@ export function MarkdownContent({
                     ? getLocalFileLinkAction({
                         path: localFile.path,
                         hasFilePreview: !!onFilePathClick,
+                        localPathRoot,
                       })
                     : null;
                   if (localFile && localFileAction) {
@@ -1712,7 +1765,7 @@ export function MarkdownContent({
                           event.stopPropagation();
                           openLocalFileLink({
                             ...localFile,
-                            action: localFileAction,
+                            ...localFileAction,
                             onFilePathClick,
                             onImageOpen: setSelectedImage,
                           });

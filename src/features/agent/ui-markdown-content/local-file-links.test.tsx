@@ -109,6 +109,94 @@ describe('MarkdownContent local file links', () => {
     expect(container.querySelector('[role="button"]')).toBeNull();
   });
 
+  it('resolves relative inline image paths against localPathRoot', async () => {
+    getImageUrl.mockResolvedValue('jc-local-image://image/rel');
+    act(() => {
+      root.render(
+        <MarkdownContent
+          content="Sheet: `tasks/run/sheet.png` and `src/index.ts`"
+          localPathRoot="/Users/me/repo/"
+        />,
+      );
+    });
+    const chips = container.querySelectorAll<HTMLElement>('code[role="button"]');
+    expect(chips).toHaveLength(1);
+    expect(chips[0].textContent).toBe('tasks/run/sheet.png');
+    await act(async () => {
+      chips[0].click();
+    });
+    expect(getImageUrl).toHaveBeenCalledWith('/Users/me/repo/tasks/run/sheet.png');
+    expect(
+      document.querySelector('[data-testid="image-modal"]')?.textContent,
+    ).toBe('jc-local-image://image/rel');
+  });
+
+  it('leaves ambiguous relative inline paths as plain code', () => {
+    act(() => {
+      root.render(
+        <MarkdownContent
+          content="`logo.png`, `@/assets/x.png`, `~/Desktop/a.png`, `../../x/b.png`"
+          localPathRoot="/Users/me/repo"
+        />,
+      );
+    });
+    expect(container.querySelector('[role="button"]')).toBeNull();
+  });
+
+  it('does not resolve home-relative or parent-traversal image links', async () => {
+    for (const href of ['~/Desktop/shot.png', '../other/shot.png']) {
+      const onFilePathClick = vi.fn();
+      act(() => {
+        root.render(
+          <MarkdownContent
+            content={`[shot](${href})`}
+            localPathRoot="/Users/me/repo"
+            onFilePathClick={onFilePathClick}
+          />,
+        );
+      });
+      await act(async () => {
+        container.querySelector('a')!.click();
+      });
+      expect(onFilePathClick).not.toHaveBeenCalled();
+    }
+    expect(getImageUrl).not.toHaveBeenCalled();
+  });
+
+  it('joins Windows roots with a backslash', async () => {
+    getImageUrl.mockResolvedValue('jc-local-image://image/win-rel');
+    act(() => {
+      root.render(
+        <MarkdownContent
+          content="[x](./assets/shot.png)"
+          localPathRoot={'C:\\wt\\'}
+        />,
+      );
+    });
+    await act(async () => {
+      container.querySelector('a')!.click();
+    });
+    expect(getImageUrl).toHaveBeenCalledWith('C:\\wt\\assets\\shot.png');
+  });
+
+  it('resolves relative image links against localPathRoot', async () => {
+    getImageUrl.mockResolvedValue('jc-local-image://image/rel-link');
+    act(() => {
+      root.render(
+        <MarkdownContent
+          content="[shot](./screenshots/out.png)"
+          localPathRoot="/Users/me/repo"
+        />,
+      );
+    });
+    await act(async () => {
+      container.querySelector('a')!.click();
+    });
+    expect(getImageUrl).toHaveBeenCalledWith(
+      '/Users/me/repo/screenshots/out.png',
+    );
+  });
+
   it('does not nest a preview control inside an existing link', () => {
     render('[`/tmp/shot.png`](https://example.com/report)');
     const link = container.querySelector('a');

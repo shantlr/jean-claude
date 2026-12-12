@@ -575,7 +575,13 @@ const QuestionInput = memo(function QuestionInput({
   );
 });
 
-export function QuestionContextReminder({ content }: { content?: string }) {
+export function QuestionContextReminder({
+  content,
+  projectRoot,
+}: {
+  content?: string;
+  projectRoot?: string | null;
+}) {
   if (!content) return null;
 
   return (
@@ -583,7 +589,7 @@ export function QuestionContextReminder({ content }: { content?: string }) {
       <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-teal-300/80">
         Context
       </div>
-      <MarkdownContent content={content} />
+      <MarkdownContent content={content} localPathRoot={projectRoot} />
     </aside>
   );
 }
@@ -1123,7 +1129,10 @@ export function QuestionOptions({
 
   return (
     <div className="space-y-2">
-      <QuestionContextReminder content={request.contextReminder} />
+      <QuestionContextReminder
+        content={request.contextReminder}
+        projectRoot={projectRoot}
+      />
       <div className="overflow-hidden rounded-xl border border-white/10 bg-bg-2/95 shadow-[0_18px_50px_-30px_rgba(0,0,0,0.8)]">
         <div className="space-y-2.5 px-3 py-2.5">
           {request.questions.map((question, index) => {
