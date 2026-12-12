@@ -61,6 +61,10 @@ const CODEX_ACTIVE_STALL_TIMEOUT_MS = 15 * 60_000;
 const CODEX_THREAD_RELEASE_DELAY_MS = 60_000;
 const CODEX_BACKGROUND_TASK_POLL_MS = 3_000;
 const CODEX_MAX_RELEASE_RETRY_MS = 5 * 60_000;
+/** How often to look a requesting thread up in the spawn tree before deciding
+ *  it belongs to another session. */
+const CODEX_CHILD_LOOKUP_ATTEMPTS = 3;
+const CODEX_CHILD_LOOKUP_RETRY_MS = 500;
 
 type CodexBackgroundTask = AgentBackgroundTask &
   (
@@ -123,46 +127,58 @@ async function listBackgroundTasks(
   await listTerminals(threadId);
 
   try {
-    let cursor: string | null = null;
-    do {
-      const result = record(
-        await client.request('thread/list', {
-          ancestorThreadId: threadId,
-          sourceKinds: [
-            'subAgent',
-            'subAgentReview',
-            'subAgentCompact',
-            'subAgentThreadSpawn',
-            'subAgentOther',
-          ],
-          useStateDbOnly: true,
-          cursor,
-        }),
-      );
-      if (!Array.isArray(result?.data)) {
-        throw new Error('Codex did not return a child thread list');
+    for (const descendant of await listDescendantThreads(client, threadId)) {
+      const { id, name, agentNickname, status } = descendant;
+      const type = record(status)?.type;
+      if (typeof id !== 'string' || type === 'notLoaded') continue;
+      if (type === 'active') {
+        tasks.set(id, {
+          taskId: id,
+          threadId: id,
+          description:
+            stringOrNull(name) ?? stringOrNull(agentNickname) ?? undefined,
+          taskType: 'subagent',
+        });
       }
-      for (const descendant of result.data) {
-        const { id, name, agentNickname, status } = record(descendant) ?? {};
-        const type = record(status)?.type;
-        if (typeof id !== 'string' || type === 'notLoaded') continue;
-        if (type === 'active') {
-          tasks.set(id, {
-            taskId: id,
-            threadId: id,
-            description:
-              stringOrNull(name) ?? stringOrNull(agentNickname) ?? undefined,
-            taskType: 'subagent',
-          });
-        }
-        await listTerminals(id);
-      }
-      cursor = stringOrNull(result?.nextCursor);
-    } while (cursor !== null);
+      await listTerminals(id);
+    }
   } catch (error) {
     errors.push(error);
   }
   return { tasks, errors };
+}
+
+/** Every sub-agent thread spawned (directly or transitively) by `threadId`. */
+async function listDescendantThreads(
+  client: CodexJsonRpcClient,
+  threadId: string,
+): Promise<Record<string, unknown>[]> {
+  const descendants: Record<string, unknown>[] = [];
+  let cursor: string | null = null;
+  do {
+    const result = record(
+      await client.request('thread/list', {
+        ancestorThreadId: threadId,
+        sourceKinds: [
+          'subAgent',
+          'subAgentReview',
+          'subAgentCompact',
+          'subAgentThreadSpawn',
+          'subAgentOther',
+        ],
+        useStateDbOnly: true,
+        cursor,
+      }),
+    );
+    if (!Array.isArray(result?.data)) {
+      throw new Error('Codex did not return a child thread list');
+    }
+    for (const descendant of result.data) {
+      descendants.push(record(descendant) ?? {});
+    }
+    cursor = stringOrNull(result?.nextCursor);
+  } while (cursor !== null);
+  return descendants;
 }
 
 function isUnsupportedRpc(error: unknown): boolean {
@@ -353,6 +369,13 @@ type CodexSessionState = {
   /** Step-scoped rules, re-appended on every refresh so they survive it. */
   persistedPermissionRules: ResolvedPermissionRule[];
   sawTurnActivity: boolean;
+  /** Sub-agent threads confirmed to descend from this session's thread. Their
+   *  approval/question requests must be answered by this session: dropping
+   *  them leaves the sub-agent blocked forever, which keeps it `active` and
+   *  defers this session's turn completion indefinitely. */
+  childThreadIds: Set<string>;
+  /** Memoized "is this thread one of my sub-agents?" lookups, by thread id. */
+  childThreadLookups: Map<string, Promise<boolean>>;
   /** Last status Codex reported for the thread. `true` means Codex considers
    *  the turn still running, so silence must not be read as "turn finished". */
   threadActive: boolean;
@@ -445,6 +468,8 @@ export class CodexBackend implements AgentBackend {
       permissionRules: [],
       persistedPermissionRules: [],
       sawTurnActivity: false,
+      childThreadIds: new Set(),
+      childThreadLookups: new Map(),
       threadActive: false,
       idleCompletionTimer: null,
       backgroundCompletion: null,
@@ -873,7 +898,16 @@ export class CodexBackend implements AgentBackend {
     client: Awaited<ReturnType<typeof getOrCreateCodexAppServer>>['client'],
     request: CodexJsonRpcRequest,
   ): Promise<void> {
-    if (session.closed || !requestBelongsToSession(request, session)) return;
+    if (session.closed) return;
+    const ownership = requestOwnership(request, session);
+    if (
+      ownership === 'other' ||
+      (ownership === 'unknown-thread' &&
+        !(await this.isChildThreadRequest(session, client, request)))
+    ) {
+      return;
+    }
+    if (session.closed) return;
 
     const params = record(request.params) ?? {};
     const threadId = stringOrNull(params?.threadId);
@@ -1648,6 +1682,70 @@ export class CodexBackend implements AgentBackend {
     session.idleCompletionTimer.unref?.();
   }
 
+  /**
+   * A request from a thread this session has not seen yet may come from a
+   * sub-agent it spawned. Sub-agent requests carry the sub-agent's own thread
+   * and turn ids, so ownership is resolved through Codex's spawn tree.
+   */
+  private isChildThreadRequest(
+    session: CodexSessionState,
+    client: CodexJsonRpcClient,
+    request: CodexJsonRpcRequest,
+  ): Promise<boolean> {
+    const threadId = stringOrNull(record(request.params)?.threadId);
+    const parentThreadId = session.threadId;
+    if (threadId === null || parentThreadId === null) {
+      return Promise.resolve(false);
+    }
+
+    // Memoized per thread: requests from other sessions' threads reach every
+    // session on the pooled app-server, and each must not rescan the spawn
+    // tree every time. A spawn edge never changes, so the answer is final.
+    const cached = session.childThreadLookups.get(threadId);
+    if (cached) return cached;
+
+    const lookup = (async () => {
+      // A freshly spawned sub-agent can ask for approval before Codex lists it
+      // as a descendant, so a miss is retried before being treated as final.
+      for (let attempt = 0; attempt < CODEX_CHILD_LOOKUP_ATTEMPTS; attempt++) {
+        if (attempt > 0) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, CODEX_CHILD_LOOKUP_RETRY_MS),
+          );
+        }
+        if (session.closed) return false;
+        const descendants = await listDescendantThreads(client, parentThreadId);
+        for (const { id } of descendants) {
+          if (typeof id === 'string') session.childThreadIds.add(id);
+        }
+        if (session.childThreadIds.has(threadId)) {
+          dbg.agent(
+            'Codex request=%s method=%s from sub-agent thread=%s routed to session thread=%s',
+            String(request.id),
+            request.method,
+            threadId,
+            parentThreadId,
+          );
+          return true;
+        }
+      }
+      return false;
+    })().catch((error: unknown) => {
+      // Not memoized: a transient failure must not orphan later requests.
+      session.childThreadLookups.delete(threadId);
+      dbg.agent(
+        'Could not resolve Codex child threads for request=%s method=%s thread=%s: %s',
+        String(request.id),
+        request.method,
+        threadId,
+        errorMessage(error),
+      );
+      return false;
+    });
+    session.childThreadLookups.set(threadId, lookup);
+    return lookup;
+  }
+
   private clearIdleCompletionTimer(session: CodexSessionState): void {
     if (session.idleCompletionTimer === null) return;
     clearTimeout(session.idleCompletionTimer);
@@ -1930,17 +2028,36 @@ function notificationMatchesSession(
   return hasScope || !requiresSessionScope(notification.method);
 }
 
-function requestBelongsToSession(
+/**
+ * Server requests are broadcast to every session sharing the pooled
+ * app-server, so each session decides whether it owns a request. Requests from
+ * its own thread must match the current turn; requests from a known sub-agent
+ * thread are owned regardless of turn. Dropping a sub-agent's approval leaves
+ * the sub-agent blocked forever, which keeps it `active` and defers this
+ * session's completion indefinitely (the session looks stuck "running").
+ */
+function requestOwnership(
   request: CodexJsonRpcRequest,
   session: CodexSessionState,
-): boolean {
+): 'owned' | 'other' | 'unknown-thread' {
   const params = record(request.params);
   const threadId = stringOrNull(params?.threadId);
   const turnId = stringOrNull(params?.turnId);
 
-  if (threadId !== null && threadId !== session.threadId) return false;
-  if (turnId !== null && turnId !== session.turnId) return false;
-  return threadId !== null || turnId !== null;
+  if (threadId === null) {
+    return turnId !== null && turnId === session.turnId ? 'owned' : 'other';
+  }
+  if (threadId === session.threadId) {
+    return turnId === null || turnId === session.turnId ? 'owned' : 'other';
+  }
+  if (session.threadId === null) return 'other';
+  if (
+    session.childThreadIds.has(threadId) ||
+    session.normalizationCtx.subagentToolIdsByThreadId.has(threadId)
+  ) {
+    return 'owned';
+  }
+  return 'unknown-thread';
 }
 
 function parseQuestionAnswer(value: string | undefined): string[] {

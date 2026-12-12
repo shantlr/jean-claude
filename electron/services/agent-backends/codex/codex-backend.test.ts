@@ -90,6 +90,114 @@ describe('CodexBackend', () => {
     });
   });
 
+  it('surfaces approval requests from a spawned sub-agent thread', async () => {
+    const { backend, client, emitRequest } = createBackend();
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method, params) => {
+      if (method === 'thread/list') {
+        return { data: [{ id: 'child-thread', status: { type: 'active' } }] };
+      }
+      return request(method, params);
+    });
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Delegate the checks' },
+    ]);
+    const events = session.events[Symbol.asyncIterator]();
+    await events.next();
+    const nextEvent = events.next();
+
+    // Sub-agent requests carry the child's own thread and turn ids.
+    emitRequest({
+      id: 77,
+      method: 'item/commandExecution/requestApproval',
+      params: {
+        threadId: 'child-thread',
+        turnId: 'child-turn',
+        itemId: 'item-1',
+        command: 'node check.mjs',
+        cwd: '/tmp/project',
+      },
+    });
+
+    await expect(nextEvent).resolves.toMatchObject({
+      value: {
+        type: 'permission-request',
+        request: { requestId: '77', toolName: 'bash' },
+      },
+    });
+    await backend.respondToPermission(session.sessionId, '77', {
+      behavior: 'allow',
+    });
+    expect(client.respond).toHaveBeenCalledWith(77, { decision: 'accept' });
+  });
+
+  it('routes a sub-agent approval that arrives before Codex lists the child', async () => {
+    vi.useFakeTimers();
+    const { backend, client, emitRequest } = createBackend();
+    let lookups = 0;
+    const request = client.request.getMockImplementation()!;
+    client.request.mockImplementation(async (method, params) => {
+      if (method === 'thread/list') {
+        lookups++;
+        return { data: lookups > 1 ? [{ id: 'child-thread' }] : [] };
+      }
+      return request(method, params);
+    });
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Delegate' },
+    ]);
+    const events = session.events[Symbol.asyncIterator]();
+    await events.next();
+    const nextEvent = events.next();
+
+    emitRequest({
+      id: 79,
+      method: 'item/commandExecution/requestApproval',
+      params: {
+        threadId: 'child-thread',
+        turnId: 'child-turn',
+        itemId: 'item-1',
+        command: 'node check.mjs',
+      },
+    });
+    await vi.advanceTimersByTimeAsync(500);
+
+    await expect(nextEvent).resolves.toMatchObject({
+      value: { type: 'permission-request', request: { requestId: '79' } },
+    });
+    expect(lookups).toBe(2);
+  });
+
+  it('ignores requests from threads it did not spawn and remembers the answer', async () => {
+    vi.useFakeTimers();
+    const { backend, client, emitRequest } = createBackend();
+    await backend.start(createConfig(), [{ type: 'text', text: 'Hello' }]);
+    const foreignRequest = (id: number) =>
+      emitRequest({
+        id,
+        method: 'item/commandExecution/requestApproval',
+        params: {
+          threadId: 'someone-elses-thread',
+          turnId: 'other-turn',
+          itemId: 'item-1',
+          command: 'pnpm test',
+        },
+      });
+    const threadListCalls = () =>
+      client.request.mock.calls.filter(([method]) => method === 'thread/list')
+        .length;
+
+    foreignRequest(78);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(threadListCalls()).toBe(3);
+
+    foreignRequest(80);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(threadListCalls()).toBe(3);
+    expect(client.respond).not.toHaveBeenCalled();
+    expect(client.respondError).not.toHaveBeenCalled();
+  });
+
   it('turns a Codex user-input request into a question event and responds with answer arrays', async () => {
     const { backend, client, emitRequest } = createBackend();
     const session = await backend.start(createConfig(), [
