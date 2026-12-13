@@ -403,6 +403,35 @@ function getLocalFileLinkAction({
 // Lets inline code know it is already inside a link, so it never nests a
 // second interactive element (and a second click action) inside the <a>.
 const InsideLinkContext = React.createContext(false);
+const INLINE_CODE_CLASS_NAME =
+  'border-line-soft bg-bg-2 text-acc-ink rounded border px-1.5 py-0.5 font-mono text-[11.5px]';
+
+function MarkdownUrlChip({
+  url,
+  showFullUrl = false,
+}: {
+  url: string;
+  showFullUrl?: boolean;
+}) {
+  const insideLink = React.useContext(InsideLinkContext);
+  if (insideLink) return <code className={INLINE_CODE_CLASS_NAME}>{url}</code>;
+
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={url}
+      title={url}
+      className="bg-acc-soft border-acc-line text-acc-ink hover:text-ink-0 inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-1 align-baseline font-mono text-[11.5px] leading-none no-underline transition-colors hover:bg-[oklch(0.72_0.2_295_/_0.26)]"
+    >
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        {showFullUrl ? url : getCollapsedUrlLabel(url)}
+      </span>
+      <span className="shrink-0 text-[10px] opacity-70">↗</span>
+    </a>
+  );
+}
 
 // Roots that are real filesystem locations. A bare `/images/logo.png` is far
 // more likely a web route / public asset than a local file.
@@ -446,9 +475,7 @@ function InlineImagePathCode({
   onImageOpen: (image: { src: string; alt: string }) => void;
 }) {
   const insideLink = React.useContext(InsideLinkContext);
-  const className =
-    'border-line-soft bg-bg-2 text-acc-ink rounded border px-1.5 py-0.5 font-mono text-[11.5px]';
-  if (insideLink) return <code className={className}>{label}</code>;
+  if (insideLink) return <code className={INLINE_CODE_CLASS_NAME}>{label}</code>;
 
   const open = () =>
     openLocalFileLink({ action: 'image-modal', path, onImageOpen });
@@ -469,7 +496,7 @@ function InlineImagePathCode({
         event.preventDefault();
         open();
       }}
-      className={`${className} hover:text-ink-0 hover:border-acc-ink cursor-pointer select-text transition-colors`}
+      className={`${INLINE_CODE_CLASS_NAME} hover:text-ink-0 hover:border-acc-ink cursor-pointer select-text transition-colors`}
     >
       {label}
     </code>
@@ -1570,6 +1597,7 @@ export function MarkdownContent({
   truncateToChars,
   extractedContent,
   renderMermaid = false,
+  linkInlineUrls = false,
   localPathRoot,
 }: {
   content: string;
@@ -1585,6 +1613,7 @@ export function MarkdownContent({
   truncateToChars?: number;
   extractedContent?: ExtractedMarkdownContent;
   renderMermaid?: boolean;
+  linkInlineUrls?: boolean;
   /** Root for resolving relative image paths (e.g. the task worktree). */
   localPathRoot?: string | null;
 }) {
@@ -1695,6 +1724,14 @@ export function MarkdownContent({
 
                   if (isInline) {
                     if (typeof children === 'string') {
+                      if (
+                        linkInlineUrls &&
+                        /^https?:\/\/\S+$/i.test(children) &&
+                        URL.canParse(children)
+                      ) {
+                        return <MarkdownUrlChip url={children} showFullUrl />;
+                      }
+
                       const imagePath = getInlineImagePath({
                         text: children,
                         localPathRoot,
@@ -1712,7 +1749,7 @@ export function MarkdownContent({
 
                     return (
                       <code
-                        className="border-line-soft bg-bg-2 text-acc-ink rounded border px-1.5 py-0.5 font-mono text-[11.5px]"
+                        className={INLINE_CODE_CLASS_NAME}
                         {...props}
                       >
                         {children}
@@ -1778,21 +1815,7 @@ export function MarkdownContent({
                   }
 
                   if (href && isBareUrlLink(href, children)) {
-                    const url = href;
-
-                    return (
-                      <a
-                        href={url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={url}
-                        title={url}
-                        className="bg-acc-soft border-acc-line text-acc-ink hover:text-ink-0 inline-flex items-center gap-1 rounded-full border px-2 py-1 align-baseline font-mono text-[11.5px] leading-none no-underline transition-colors hover:bg-[oklch(0.72_0.2_295_/_0.26)]"
-                      >
-                        {getCollapsedUrlLabel(url)}
-                        <span className="text-[10px] opacity-70">↗</span>
-                      </a>
-                    );
+                    return <MarkdownUrlChip url={href} />;
                   }
 
                   return (

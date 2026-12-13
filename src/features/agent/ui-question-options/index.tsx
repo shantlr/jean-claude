@@ -589,7 +589,11 @@ export function QuestionContextReminder({
       <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-teal-300/80">
         Context
       </div>
-      <MarkdownContent content={content} localPathRoot={projectRoot} />
+      <MarkdownContent
+        content={content}
+        localPathRoot={projectRoot}
+        linkInlineUrls
+      />
     </aside>
   );
 }

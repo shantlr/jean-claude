@@ -75,6 +75,17 @@ async function clickLink(content: string, onFilePathClick = vi.fn()) {
   return onFilePathClick;
 }
 
+it('preserves the rendered text of URLs in backticks by default', () => {
+  const url = 'http://localhost:5173/admin?mode=world&node=p2&dist=55';
+
+  render(`Open \`${url}\` and check the result.`);
+
+  expect(container.querySelector('a')).toBeNull();
+  expect(container.querySelector('p')?.textContent).toBe(
+    `Open ${url} and check the result.`,
+  );
+});
+
 describe('MarkdownContent local file links', () => {
   it('opens image links in the in-app image preview modal', async () => {
     getImageUrl.mockResolvedValue('jc-local-image://image/abc');

@@ -50,6 +50,30 @@ describe('QuestionContextReminder', () => {
       renderToStaticMarkup(<QuestionContextReminder />),
     ).toBe('');
   });
+
+  it('shows distinct full destinations for localhost URLs in backticks', () => {
+    const firstUrl = 'http://localhost:5173/admin?mode=world&node=p2&dist=55';
+    const secondUrl = 'http://localhost:5174/admin?mode=world&node=p3&dist=55';
+    const markup = renderToStaticMarkup(
+      <QuestionContextReminder
+        content={`Open \`${firstUrl}\` or \`${secondUrl}\` (run \`pnpm dev\` first).`}
+      />,
+    );
+    const context = new DOMParser().parseFromString(markup, 'text/html');
+    const links = Array.from(context.querySelectorAll('aside a'));
+
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      firstUrl,
+      secondUrl,
+    ]);
+    expect(links[0].textContent).toContain(firstUrl);
+    expect(links[1].textContent).toContain(secondUrl);
+    expect(links.map((link) => link.getAttribute('target'))).toEqual([
+      '_blank',
+      '_blank',
+    ]);
+    expect(context.querySelector('aside code')?.textContent).toBe('pnpm dev');
+  });
 });
 
 describe('QuestionOptions', () => {
