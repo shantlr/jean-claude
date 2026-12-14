@@ -4,6 +4,7 @@ import { estimateAiUsageCost } from './model-pricing';
 
 describe('estimateAiUsageCost', () => {
   it.each([
+    ['gpt-6.3-astra', 8, 40, 0.4, 10],
     ['gpt-6.2-astra', 8, 40, 0.4, 10],
     ['gpt-6.2-sol', 2, 10, 0.1, 2.5],
     ['gpt-6.1-sol', 2, 10, 0.1, 2.5],

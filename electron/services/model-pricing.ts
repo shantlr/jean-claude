@@ -3,7 +3,7 @@ import type {
   AiUsageTokenInput,
 } from '@shared/ai-usage-types';
 
-export const AI_USAGE_PRICING_VERSION = '2026-11-29';
+export const AI_USAGE_PRICING_VERSION = '2026-12-14';
 
 type ModelPricing = {
   input: number;
@@ -208,6 +208,7 @@ const PRICING_BY_MODEL: Record<string, ModelPricing> = {
     cacheWrite: 18.75,
   },
   // OpenAI Standard short-context rates with 30-minute cache writes.
+  'gpt-6.3-astra': { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
   'gpt-6.2-astra': { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 },
   'gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'gpt-6.1-sol': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
