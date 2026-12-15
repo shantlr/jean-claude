@@ -75,6 +75,7 @@ export class CodexJsonRpcClient {
     (message: CodexJsonRpcRequest) => void
   >();
   private readonly errors = new Set<(error: Error) => void>();
+  private readonly holds = new Set<string>();
   private readonly readline: ReadlineInterface;
   private readonly requestTimeoutMs: number;
 
@@ -121,6 +122,27 @@ export class CodexJsonRpcClient {
 
   get isClosed(): boolean {
     return this.terminalError !== undefined;
+  }
+
+  // True while a caller still depends on this connection: an in-flight
+  // request, a session subscribed to notifications / server requests, or an
+  // explicit hold (e.g. a detached thread still waiting to be released).
+  get hasActiveUsers(): boolean {
+    return (
+      this.pending.size > 0 ||
+      this.notifications.size > 0 ||
+      this.requests.size > 0 ||
+      this.holds.size > 0
+    );
+  }
+
+  // Keyed (idempotent) so re-scheduling the same work can't leak a hold.
+  hold(key: string): void {
+    this.holds.add(key);
+  }
+
+  unhold(key: string): void {
+    this.holds.delete(key);
   }
 
   notify(method: string, params?: unknown): Promise<void> {

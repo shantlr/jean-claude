@@ -21,6 +21,8 @@ export type NormalizedEntryBody =
       summary: { additions: number; deletions: number; files: number };
     }
   | { type: 'system-status'; status: 'compacting' | null }
+  /** Backend-reported notice (e.g. Codex startup warnings) worth surfacing. */
+  | { type: 'system-notice'; level: 'warning'; value: string }
   | {
       type: 'result';
       value?: string;

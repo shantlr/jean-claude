@@ -56,6 +56,29 @@ function createHangingWriteProcess() {
 }
 
 describe('CodexJsonRpcClient', () => {
+  it('reports active users for subscribers, in-flight requests and holds', async () => {
+    const proc = createFakeProcess();
+    const client = new CodexJsonRpcClient({ process: proc });
+    expect(client.hasActiveUsers).toBe(false);
+
+    const unsubscribe = client.onNotification(() => undefined);
+    expect(client.hasActiveUsers).toBe(true);
+    unsubscribe();
+    expect(client.hasActiveUsers).toBe(false);
+
+    client.hold('thread-release:a');
+    client.hold('thread-release:a');
+    expect(client.hasActiveUsers).toBe(true);
+    client.unhold('thread-release:a');
+    expect(client.hasActiveUsers).toBe(false);
+
+    const promise = client.request('model/list');
+    expect(client.hasActiveUsers).toBe(true);
+    proc.stdout.write('{"id":1,"result":{}}\n');
+    await promise;
+    expect(client.hasActiveUsers).toBe(false);
+  });
+
   it('resolves matching response by id', async () => {
     const proc = createFakeProcess();
     const client = new CodexJsonRpcClient({ process: proc });

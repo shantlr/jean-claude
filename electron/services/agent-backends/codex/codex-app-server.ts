@@ -1,5 +1,4 @@
 import { execFile, spawn } from 'node:child_process';
-import { promisify } from 'node:util';
 
 import {
   getChildProcessEnv,
@@ -16,11 +15,20 @@ export interface CodexAppServerHandle {
 }
 
 const APP_VERSION = '0.0.1';
-const execFileAsync = promisify(execFile);
+
+// How often a reused app-server re-checks `codex --version`. The check is a
+// ~10ms exec, so this only throttles bursts (several sessions starting at once).
+const CLI_VERSION_CHECK_INTERVAL_MS = 10_000;
+// How often a retired (outdated) app-server is polled for remaining users.
+const RETIRED_SERVER_POLL_MS = 30_000;
 
 type CodexAppServerState = {
   promise: Promise<CodexAppServerHandle>;
   handle?: CodexAppServerHandle;
+  // `codex --version` output when this server was spawned.
+  cliVersion?: string;
+  versionCheckedAt?: number;
+  staleCheck?: Promise<boolean>;
 };
 
 // One app-server per distinct env override set. Projects with no env vars all
@@ -34,10 +42,22 @@ type CodexAppServerState = {
 // becomes common. Tracked in the follow-ups for this feature.
 const serverStates = new Map<string, CodexAppServerState>();
 
+// Servers replaced because the Codex CLI was upgraded underneath them. They
+// keep serving sessions already attached to them and are disposed once idle.
+const retiredServers = new Map<
+  CodexAppServerHandle,
+  ReturnType<typeof setInterval>
+>();
+
 export async function getOrCreateCodexAppServer(
   env?: Record<string, string>,
 ): Promise<CodexAppServerHandle> {
   const poolKey = getEnvPoolKey(env);
+  const existing = serverStates.get(poolKey);
+  if (existing && (await isCliUpgradedSince({ state: existing, env }))) {
+    retireServer({ poolKey, state: existing });
+  }
+
   let serverState = serverStates.get(poolKey);
 
   if (serverState === undefined) {
@@ -49,8 +69,10 @@ export async function getOrCreateCodexAppServer(
     };
 
     const promise = startCodexAppServer(clearIfCurrent, env)
-      .then(async (handle) => {
+      .then(async ({ handle, cliVersion }) => {
         state.handle = handle;
+        state.cliVersion = cliVersion;
+        state.versionCheckedAt = Date.now();
         if (serverStates.get(poolKey) !== state) {
           await handle.dispose();
           throw new Error('Codex app-server startup was superseded');
@@ -70,19 +92,97 @@ export async function getOrCreateCodexAppServer(
   return serverState.promise;
 }
 
+// A long-lived app-server keeps running the binary it was spawned from. When
+// the CLI is upgraded (e.g. `brew upgrade codex`), the package manager deletes
+// that version's directory, and the old server can no longer spawn its sibling
+// helpers (`codex-code-mode-host`), so every command fails. Detect the upgrade
+// by comparing `codex --version` against the version at spawn time.
+async function isCliUpgradedSince({
+  state,
+  env,
+}: {
+  state: CodexAppServerState;
+  env?: Record<string, string>;
+}): Promise<boolean> {
+  if (state.handle === undefined || state.cliVersion === undefined) {
+    return false;
+  }
+  if (
+    state.versionCheckedAt !== undefined &&
+    Date.now() - state.versionCheckedAt < CLI_VERSION_CHECK_INTERVAL_MS
+  ) {
+    return false;
+  }
+
+  state.staleCheck ??= readCodexCliVersion(env)
+    .then((currentVersion) => {
+      state.versionCheckedAt = Date.now();
+      return currentVersion !== state.cliVersion;
+    })
+    // If the CLI can't be queried right now we can't tell; keep the server
+    // that is known to work rather than failing the caller.
+    .catch(() => false)
+    .finally(() => {
+      state.staleCheck = undefined;
+    });
+
+  return state.staleCheck;
+}
+
+function retireServer({
+  poolKey,
+  state,
+}: {
+  poolKey: string;
+  state: CodexAppServerState;
+}): void {
+  // A concurrent caller may already have retired it and started a new one.
+  if (serverStates.get(poolKey) !== state || state.handle === undefined) {
+    return;
+  }
+  serverStates.delete(poolKey);
+
+  const handle = state.handle;
+  dbg.agent(
+    'Codex CLI changed since app-server pid=%s started (was %s); starting a new app-server',
+    handle.rootPid,
+    state.cliVersion,
+  );
+
+  const disposeIfIdle = () => {
+    if (handle.client.hasActiveUsers) return false;
+    const timer = retiredServers.get(handle);
+    if (timer !== undefined) clearInterval(timer);
+    retiredServers.delete(handle);
+    dbg.agent('Disposing retired Codex app-server pid=%s', handle.rootPid);
+    void handle.dispose();
+    return true;
+  };
+
+  if (disposeIfIdle()) return;
+  const timer = setInterval(disposeIfIdle, RETIRED_SERVER_POLL_MS);
+  timer.unref?.();
+  retiredServers.set(handle, timer);
+}
+
 export async function resetCodexAppServerForTest(): Promise<void> {
   const states = [...serverStates.values()];
   serverStates.clear();
+
+  const retired = [...retiredServers.entries()];
+  retiredServers.clear();
+  for (const [, timer] of retired) clearInterval(timer);
 
   // allSettled so one failing dispose can't strand the remaining servers.
   // Only already-started servers are awaited: a startup still in flight is
   // disposed fire-and-forget, because awaiting it here would deadlock a reset
   // that happens while a caller is blocked mid-handshake.
-  await Promise.allSettled(
-    states
+  await Promise.allSettled([
+    ...states
       .filter((state) => state.handle !== undefined)
       .map((state) => state.handle!.dispose()),
-  );
+    ...retired.map(([handle]) => handle.dispose()),
+  ]);
 
   for (const state of states) {
     if (state.handle !== undefined) continue;
@@ -93,10 +193,10 @@ export async function resetCodexAppServerForTest(): Promise<void> {
 async function startCodexAppServer(
   clearIfCurrent: () => void,
   env?: Record<string, string>,
-): Promise<CodexAppServerHandle> {
+): Promise<{ handle: CodexAppServerHandle; cliVersion: string }> {
   // Same env as the spawn below: a project-supplied PATH must resolve the same
   // binary here, or we report "not found" for a CLI that would have launched.
-  await assertCodexCliAvailable(env);
+  const cliVersion = await assertCodexCliAvailable(env);
 
   // Codex only exposes request_user_input in Plan mode by default. Jean-Claude
   // has its own question UI and must support the same interaction in Build
@@ -158,17 +258,14 @@ async function startCodexAppServer(
     throw error;
   }
 
-  return handle;
+  return { handle, cliVersion };
 }
 
 async function assertCodexCliAvailable(
   env?: Record<string, string>,
-): Promise<void> {
+): Promise<string> {
   try {
-    await execFileAsync('codex', ['--version'], {
-      env: getChildProcessEnv({ overrides: env }),
-      timeout: 5_000,
-    });
+    return await readCodexCliVersion(env);
   } catch (error) {
     const code = (error as { code?: string }).code;
     if (code === 'ENOENT') {
@@ -181,4 +278,18 @@ async function assertCodexCliAvailable(
       `Unable to run Codex CLI: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
+}
+
+function readCodexCliVersion(env?: Record<string, string>): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'codex',
+      ['--version'],
+      { env: getChildProcessEnv({ overrides: env }), timeout: 5_000 },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(String(stdout).trim());
+      },
+    );
+  });
 }

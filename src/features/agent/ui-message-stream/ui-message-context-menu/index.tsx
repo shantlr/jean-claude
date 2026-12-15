@@ -157,6 +157,7 @@ function getEntryText(entry: NormalizedEntry): string | null {
     case 'user-prompt':
       return entry.value;
     case 'assistant-message':
+    case 'system-notice':
       return entry.value;
     case 'todo-update':
       return entry.newTodos

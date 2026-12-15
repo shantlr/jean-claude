@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => {
     request: ReturnType<typeof vi.fn>;
     notify: ReturnType<typeof vi.fn>;
     dispose: ReturnType<typeof vi.fn>;
+    setActiveUsers(value: boolean): void;
     emitError(error: Error): void;
   }> = [];
 
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => {
       return implementation?.() ?? Promise.resolve(undefined);
     });
     readonly dispose = vi.fn();
+    hasActiveUsers = false;
 
     constructor(options: { process: unknown }) {
       clientInstances.push({
@@ -39,6 +41,9 @@ const mocks = vi.hoisted(() => {
         request: this.request,
         notify: this.notify,
         dispose: this.dispose,
+        setActiveUsers: (value: boolean) => {
+          this.hasActiveUsers = value;
+        },
         emitError: (error: Error) => {
           for (const listener of this.errorListeners) {
             listener(error);
@@ -384,5 +389,109 @@ describe('Codex app server process manager', () => {
     expect(thirdStart).toBe(secondStart);
     expect(mocks.spawn).toHaveBeenCalledTimes(2);
     expect(mocks.clientInstances[0].dispose).toHaveBeenCalled();
+  });
+  describe('after the Codex CLI is upgraded', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function setCliVersion(version: string) {
+      mocks.execFile.mockImplementation((_command, _args, _options, callback) => {
+        callback(null, `${version}\n`, '');
+      });
+    }
+
+    it('reuses the server while the CLI version is unchanged', async () => {
+      mocks.spawn.mockReturnValue(createFakeProcess());
+      const first = await getOrCreateCodexAppServer();
+
+      vi.advanceTimersByTime(11_000);
+      const second = await getOrCreateCodexAppServer();
+
+      expect(second).toBe(first);
+      expect(mocks.execFile).toHaveBeenCalledTimes(2);
+      expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not re-check the version within the throttle window', async () => {
+      mocks.spawn.mockReturnValue(createFakeProcess());
+      const first = await getOrCreateCodexAppServer();
+      setCliVersion('codex 0.2.0');
+
+      vi.advanceTimersByTime(5_000);
+      expect(await getOrCreateCodexAppServer()).toBe(first);
+      expect(mocks.execFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts a new server and disposes the idle outdated one', async () => {
+      mocks.spawn
+        .mockReturnValueOnce(createFakeProcess(1))
+        .mockReturnValueOnce(createFakeProcess(2));
+      const first = await getOrCreateCodexAppServer();
+      setCliVersion('codex 0.2.0');
+
+      vi.advanceTimersByTime(11_000);
+      const second = await getOrCreateCodexAppServer();
+
+      expect(second).not.toBe(first);
+      expect(second.rootPid).toBe(2);
+      expect(mocks.clientInstances[0].dispose).toHaveBeenCalled();
+      expect(mocks.clientInstances[1].dispose).not.toHaveBeenCalled();
+    });
+
+    it('keeps the outdated server alive until its sessions detach', async () => {
+      mocks.spawn
+        .mockReturnValueOnce(createFakeProcess(1))
+        .mockReturnValueOnce(createFakeProcess(2));
+      await getOrCreateCodexAppServer();
+      mocks.clientInstances[0].setActiveUsers(true);
+      setCliVersion('codex 0.2.0');
+
+      vi.advanceTimersByTime(11_000);
+      const second = await getOrCreateCodexAppServer();
+
+      expect(second.rootPid).toBe(2);
+      expect(mocks.clientInstances[0].dispose).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(30_000);
+      expect(mocks.clientInstances[0].dispose).not.toHaveBeenCalled();
+
+      mocks.clientInstances[0].setActiveUsers(false);
+      vi.advanceTimersByTime(30_000);
+      expect(mocks.clientInstances[0].dispose).toHaveBeenCalled();
+    });
+
+    it('keeps the working server when the version check fails', async () => {
+      mocks.spawn.mockReturnValue(createFakeProcess());
+      const first = await getOrCreateCodexAppServer();
+      mocks.execFile.mockImplementation((_command, _args, _options, callback) => {
+        callback(new Error('timed out'), '', '');
+      });
+
+      vi.advanceTimersByTime(11_000);
+      expect(await getOrCreateCodexAppServer()).toBe(first);
+      expect(mocks.spawn).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts only one replacement for concurrent callers', async () => {
+      mocks.spawn
+        .mockReturnValueOnce(createFakeProcess(1))
+        .mockReturnValueOnce(createFakeProcess(2));
+      await getOrCreateCodexAppServer();
+      setCliVersion('codex 0.2.0');
+
+      vi.advanceTimersByTime(11_000);
+      const [a, b] = await Promise.all([
+        getOrCreateCodexAppServer(),
+        getOrCreateCodexAppServer(),
+      ]);
+
+      expect(a).toBe(b);
+      expect(mocks.spawn).toHaveBeenCalledTimes(2);
+    });
   });
 });

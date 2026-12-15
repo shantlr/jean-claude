@@ -82,6 +82,26 @@ const pendingThreadReleases = new WeakMap<
   Map<string, PendingThreadRelease>
 >();
 
+// A pending release means the thread may still own background work (dev
+// servers, sub-agents) on this app-server, so keep the server alive: a retired
+// server (Codex CLI upgraded) is only disposed once it has no holds left.
+function threadReleaseHoldKey(threadId: string): string {
+  return `thread-release:${threadId}`;
+}
+
+function deletePendingThreadRelease({
+  client,
+  releases,
+  threadId,
+}: {
+  client: CodexJsonRpcClient;
+  releases: Map<string, PendingThreadRelease>;
+  threadId: string;
+}): void {
+  releases.delete(threadId);
+  client.unhold(threadReleaseHoldKey(threadId));
+}
+
 async function listBackgroundTerminals(
   client: CodexJsonRpcClient,
   threadId: string,
@@ -246,7 +266,9 @@ function scheduleThreadRelease(
         );
       }
     } finally {
-      if (releases.get(threadId) === pending) releases.delete(threadId);
+      if (releases.get(threadId) === pending) {
+        deletePendingThreadRelease({ client, releases, threadId });
+      }
     }
   };
   const pending: PendingThreadRelease = {
@@ -254,6 +276,7 @@ function scheduleThreadRelease(
   };
   pending.timer.unref?.();
   releases.set(threadId, pending);
+  client.hold(threadReleaseHoldKey(threadId));
 }
 
 async function resumeThread(
@@ -502,7 +525,13 @@ export class CodexBackend implements AgentBackend {
         const pending = releases?.get(config.sessionId);
         if (pending) {
           clearTimeout(pending.timer);
-          releases?.delete(config.sessionId);
+          if (releases) {
+            deletePendingThreadRelease({
+              client,
+              releases,
+              threadId: config.sessionId,
+            });
+          }
           await pending.unsubscribe?.catch(() => undefined);
         }
       }
@@ -817,13 +846,13 @@ export class CodexBackend implements AgentBackend {
       session.threadId,
       session.turnId,
     );
-    await getOrCreateCodexAppServer(session.env).then(({ client }) =>
-      client.request('turn/steer', {
-        threadId: session.threadId,
-        input: partsToCodexInput(parts),
-        expectedTurnId: session.turnId,
-      }),
-    );
+    // Use the session's own server: if the pool rotated to a new app-server
+    // (Codex CLI upgraded), the running turn still lives on the old one.
+    await session.client.request('turn/steer', {
+      threadId: session.threadId,
+      input: partsToCodexInput(parts),
+      expectedTurnId: session.turnId,
+    });
     dbg.agent('Codex turn steer accepted session=%s', sessionId);
     return true;
   }
@@ -1194,12 +1223,15 @@ export class CodexBackend implements AgentBackend {
   }
 
   private async interruptSession(session: CodexSessionState): Promise<void> {
-    if (session.threadId === null || session.turnId === null) {
+    if (
+      session.threadId === null ||
+      session.turnId === null ||
+      session.client === null
+    ) {
       return;
     }
 
-    const { client } = await getOrCreateCodexAppServer(session.env);
-    await client.request('turn/interrupt', {
+    await session.client.request('turn/interrupt', {
       threadId: session.threadId,
       turnId: session.turnId,
     });
@@ -2004,7 +2036,8 @@ function notificationMatchesSession(
   if (threadId !== null) {
     if (session.threadId !== null && threadId !== session.threadId) {
       isChildThread =
-        notification.method.startsWith('item/') &&
+        (notification.method.startsWith('item/') ||
+          notification.method === 'warning') &&
         session.normalizationCtx.subagentToolIdsByThreadId.has(threadId);
       if (!isChildThread) return false;
     }
@@ -2080,7 +2113,10 @@ function requiresSessionScope(method: string): boolean {
     method.startsWith('item/') ||
     method === 'turn/completed' ||
     method === 'thread/tokenUsage/updated' ||
-    method === 'thread/status/changed'
+    method === 'thread/status/changed' ||
+    // Shown in the timeline; an unscoped warning would land in every task
+    // sharing the pooled app-server.
+    method === 'warning'
   );
 }
 

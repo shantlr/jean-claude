@@ -1,3 +1,5 @@
+import { nanoid } from 'nanoid';
+
 import type {
   NormalizationEvent,
   NormalizedEntry,
@@ -38,6 +40,8 @@ export type CodexNormalizationContext = {
   itemEntries: Map<string, NormalizedEntry>;
   commandOutputChunks: Map<string, string[]>;
   itemText: Map<string, string>;
+  /** Warning texts already surfaced in this session (Codex repeats them). */
+  emittedWarnings?: Set<string>;
   model?: string;
   turnUsage?: { turnId: string; baseline: TokenUsage; total: TokenUsage };
   subagentToolIdsByThreadId: Map<string, string>;
@@ -276,9 +280,46 @@ export function normalizeCodexNotification(
       return [];
     case 'turn/completed':
       return normalizeTurnCompleted(params, ctx);
+    case 'warning':
+      return normalizeWarning(params, ctx);
     default:
       return [];
   }
+}
+
+// Emitted on every Codex session while Jean-Claude enables
+// `default_mode_request_user_input`; expected, so not worth showing.
+const IGNORED_WARNING_PREFIXES = ['Under-development features enabled'];
+
+// Codex reports environment problems (missing helper binaries, bad config)
+// only through `warning` notifications. Without surfacing them, the user just
+// sees the agent fail with no visible cause.
+function normalizeWarning(
+  params: Record<string, unknown>,
+  ctx: CodexNormalizationContext,
+): NormalizationEvent[] {
+  const message = str(params.message)?.trim();
+  if (!message) return [];
+  if (IGNORED_WARNING_PREFIXES.some((prefix) => message.startsWith(prefix))) {
+    return [];
+  }
+
+  ctx.emittedWarnings ??= new Set();
+  if (ctx.emittedWarnings.has(message)) return [];
+  ctx.emittedWarnings.add(message);
+
+  return [
+    {
+      type: 'entry',
+      entry: {
+        id: nanoid(),
+        date: new Date().toISOString(),
+        type: 'system-notice',
+        level: 'warning',
+        value: message,
+      },
+    },
+  ];
 }
 
 function normalizeCommandOutputDelta(

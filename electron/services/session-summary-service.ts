@@ -99,6 +99,7 @@ function formatEntry(entry: NormalizedEntry): string | null {
       return `File edited: ${entry.filePath}`;
     case 'session-summary':
     case 'system-status':
+    case 'system-notice':
       return null;
     case 'result':
       if (entry.isError) return null;

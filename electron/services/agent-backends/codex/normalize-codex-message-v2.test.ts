@@ -199,6 +199,47 @@ describe('normalizeCodexNotification', () => {
     ).toEqual([{ type: 'session-id', sessionId: 'thr-1' }]);
   });
 
+  it('surfaces Codex warnings as a system notice once per session', () => {
+    const ctx = createCodexNormalizationContext();
+    const notification = {
+      method: 'warning',
+      params: {
+        threadId: 'thr-1',
+        message:
+          'Code Mode is unavailable because failed to spawn code-mode host',
+      },
+    };
+
+    expect(normalizeCodexNotification(notification, ctx)).toEqual([
+      {
+        type: 'entry',
+        entry: {
+          id: expect.any(String),
+          date: expect.any(String),
+          type: 'system-notice',
+          level: 'warning',
+          value: 'Code Mode is unavailable because failed to spawn code-mode host',
+        },
+      },
+    ]);
+    expect(normalizeCodexNotification(notification, ctx)).toEqual([]);
+  });
+
+  it('ignores the expected under-development features warning', () => {
+    expect(
+      normalizeCodexNotification(
+        {
+          method: 'warning',
+          params: {
+            message:
+              'Under-development features enabled: default_mode_request_user_input.',
+          },
+        },
+        createCodexNormalizationContext(),
+      ),
+    ).toEqual([]);
+  });
+
   it('deduplicates repeated thread started session ids', () => {
     const ctx = createCodexNormalizationContext();
     const notification = {

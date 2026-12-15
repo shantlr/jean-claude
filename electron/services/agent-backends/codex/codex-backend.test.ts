@@ -1636,6 +1636,73 @@ describe('CodexBackend', () => {
     expect(persistRaw).toHaveBeenCalledTimes(1);
   });
 
+  it('ignores warnings without a thread scope', async () => {
+    const { backend, emitNotification, persistRaw } = createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+    const next = iterator.next();
+
+    emitNotification({
+      method: 'warning',
+      params: { message: 'Some other task warning' },
+    });
+    await Promise.resolve();
+    emitNotification({
+      method: 'warning',
+      params: { threadId: 'thread-1', message: 'Code Mode is unavailable' },
+    });
+
+    await expect(next).resolves.toMatchObject({
+      value: {
+        type: 'entry',
+        entry: { type: 'system-notice', value: 'Code Mode is unavailable' },
+      },
+    });
+    expect(persistRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces warnings from registered sub-agent child threads', async () => {
+    const { backend, emitNotification } = createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Review with subagent' },
+    ]);
+    const iterator = session.events[Symbol.asyncIterator]();
+    await iterator.next();
+
+    emitNotification({
+      method: 'item/completed',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        item: {
+          id: 'call-spawn',
+          type: 'collabAgentToolCall',
+          tool: 'spawnAgent',
+          status: 'completed',
+          receiverThreadIds: ['thread-child'],
+          prompt: 'Review diff',
+          model: '',
+        },
+      },
+    });
+    await iterator.next();
+
+    emitNotification({
+      method: 'warning',
+      params: { threadId: 'thread-child', message: 'Child host missing' },
+    });
+
+    await expect(iterator.next()).resolves.toMatchObject({
+      value: {
+        type: 'entry',
+        entry: { type: 'system-notice', value: 'Child host missing' },
+      },
+    });
+  });
+
   it('releases a completed thread once it is idle and has no background terminal', async () => {
     vi.useFakeTimers();
     const { backend, client, emitNotification, unsubscribe } = createBackend();
@@ -1895,6 +1962,38 @@ describe('CodexBackend', () => {
     expect(client.request).toHaveBeenCalledWith('thread/unsubscribe', {
       threadId: 'thread-1',
     });
+  });
+
+  it('holds the app-server until a scheduled thread release finishes', async () => {
+    vi.useFakeTimers();
+    const { backend, client } = createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    await backend.stop(session.sessionId);
+
+    expect(client.hold).toHaveBeenCalledWith('thread-release:thread-1');
+    expect(client.unhold).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(client.request).toHaveBeenCalledWith('thread/unsubscribe', {
+      threadId: 'thread-1',
+    });
+    expect(client.unhold).toHaveBeenCalledWith('thread-release:thread-1');
+  });
+
+  it('drops the release hold when the thread is resumed', async () => {
+    vi.useFakeTimers();
+    const { backend, client } = createBackend();
+    const session = await backend.start(createConfig(), [
+      { type: 'text', text: 'Hello' },
+    ]);
+    await backend.stop(session.sessionId);
+
+    await backend.start(createConfig({ sessionId: 'thread-1' }), [
+      { type: 'text', text: 'Follow up' },
+    ]);
+    expect(client.unhold).toHaveBeenCalledWith('thread-release:thread-1');
   });
 
   it('cancels a scheduled release when resuming the thread', async () => {
@@ -2558,6 +2657,8 @@ function createBackend(
     request,
     respond: vi.fn(async () => undefined),
     respondError: vi.fn(async () => undefined),
+    hold: vi.fn(),
+    unhold: vi.fn(),
     onNotification: vi.fn((listener) => {
       notificationListener = listener;
       return unsubscribe;

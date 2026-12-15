@@ -1203,6 +1203,8 @@ export const TimelineEntry = memo(function TimelineEntry({
     case 'system-status':
       // Handled by CompactingEntry in merger
       return null;
+    case 'system-notice':
+      return <DotEntry type="system" summary={entry.value} metadata="warning" />;
     default:
       return null;
   }
