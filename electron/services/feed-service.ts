@@ -20,6 +20,7 @@ import {
 } from '@shared/work-item-status-chip';
 import type { TaskStatus, TaskStep, TaskStepStatus } from '@shared/types';
 import type { AzureDevOpsPullRequest } from '@shared/azure-devops-types';
+import { getTaskWorkItemUrlsById } from '@shared/task-work-item-links';
 import { getWorkItemSummaryExcerpt } from '@shared/work-item-summary';
 
 
@@ -537,6 +538,10 @@ async function enrichTaskFeedItemsWithWorkItemTypes({
       }),
     );
 
+    const savedUrls = getTaskWorkItemUrlsById(item.workItemUrls);
+    item.workItemUrls = item.workItemIds.map(
+      (id, index) => savedUrls.get(id) || workItemDetails[index]?.url || '',
+    );
     item.workItemTypes = workItemDetails.map((workItem) =>
       workItem ? (getStringField(workItem, FIELD_WORK_ITEM_TYPE) ?? null) : null,
     );

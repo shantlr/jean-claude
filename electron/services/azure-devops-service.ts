@@ -56,8 +56,11 @@ import {
 import { createDebug, dbg } from '../lib/debug';
 import { azureHtmlToMarkdown } from './azure-html-to-markdown';
 import { cloneFromUrl } from './git-clone-service';
+import { getTaskWorkItemIdsForAzurePr } from '@shared/task-work-item-links';
 import { logPrImageEventSync } from '../lib/pr-image-log';
+import { parseAzureOrgId } from '@shared/work-activity-utils';
 import { ProviderRepository } from '../database/repositories/providers';
+import type { Task } from '@shared/types';
 import { TokenRepository } from '../database/repositories/tokens';
 
 export { azureHtmlToMarkdown } from './azure-html-to-markdown';
@@ -2300,6 +2303,7 @@ export async function createPullRequest(params: {
   description: string;
   isDraft: boolean;
   workItemIds?: string[];
+  taskWorkItems?: Pick<Task, 'workItemIds' | 'workItemUrls'>;
 }): Promise<{ id: number; url: string }> {
   const provider = await ProviderRepository.findById(params.providerId);
   if (!provider) {
@@ -2314,10 +2318,14 @@ export async function createPullRequest(params: {
     throw new Error(`Token not found for provider: ${params.providerId}`);
   }
 
-  const orgName = provider.baseUrl.split('/').pop();
+  const orgName = parseAzureOrgId(provider.baseUrl);
   if (!orgName) {
     throw new Error(`Invalid provider baseUrl: ${provider.baseUrl}`);
   }
+
+  const workItemIds = params.taskWorkItems
+    ? getTaskWorkItemIdsForAzurePr(params.taskWorkItems, provider.baseUrl)
+    : params.workItemIds;
 
   const response = await fetch(
     `https://dev.azure.com/${orgName}/${params.projectId}/_apis/git/repositories/${params.repoId}/pullrequests?api-version=7.0`,
@@ -2333,9 +2341,9 @@ export async function createPullRequest(params: {
         title: params.title,
         description: params.description,
         isDraft: params.isDraft,
-        ...(params.workItemIds &&
-          params.workItemIds.length > 0 && {
-            workItemRefs: params.workItemIds.map((id) => ({
+        ...(workItemIds &&
+          workItemIds.length > 0 && {
+            workItemRefs: workItemIds.map((id) => ({
               id,
             })),
           }),

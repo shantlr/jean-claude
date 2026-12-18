@@ -1447,7 +1447,10 @@ export function NewTaskOverlay({
           );
         }
         workItemIds = submissionDraft.workItemIds ?? null;
-        workItemUrls = selectedWorkItems.map((wi) => wi.url);
+        const urlsById = new Map(
+          selectedWorkItems.map((wi) => [String(wi.id), wi.url]),
+        );
+        workItemUrls = workItemIds?.map((id) => urlsById.get(id) ?? '') ?? null;
       } else {
         finalPrompt = submissionDraft.prompt ?? '';
       }

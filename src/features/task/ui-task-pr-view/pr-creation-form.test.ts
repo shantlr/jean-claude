@@ -105,6 +105,10 @@ vi.mock('@/hooks/use-settings', () => ({
   useAiSkillSlotsSetting: () => ({ data: undefined }),
 }));
 
+vi.mock('@/hooks/use-providers', () => ({
+  useProvider: () => ({ data: { baseUrl: 'https://dev.azure.com/org' } }),
+}));
+
 vi.mock('@/hooks/use-projects', () => ({
   useProject: () => ({
     data: {
@@ -123,7 +127,12 @@ vi.mock('@/hooks/use-tasks', () => ({
       name: 'Media previews',
       prompt: 'Add media previews',
       sourceBranch: 'main',
-      workItemIds: [],
+      workItemIds: ['201', '405', '522'],
+      workItemUrls: [
+        'https://dev.azure.com/old-org/boards/_workitems/edit/522',
+        'https://dev.azure.com/org/boards/_workitems/edit/405',
+        'https://org.visualstudio.com/boards/_workitems/edit/201',
+      ],
       worktreePath: '/worktrees/media',
     },
   }),
@@ -241,10 +250,13 @@ describe('PrCreationForm image previews', () => {
     taskSummaryState.value = undefined;
     attachmentFiles.clear();
     prDraftState.value = undefined;
-    vi.stubGlobal('URL', {
-      createObjectURL: createObjectUrl,
-      revokeObjectURL: revokeObjectUrl,
-    });
+    vi.stubGlobal(
+      'URL',
+      Object.assign(class extends URL {}, {
+        createObjectURL: createObjectUrl,
+        revokeObjectURL: revokeObjectUrl,
+      }),
+    );
   });
 
   afterEach(async () => {
@@ -254,6 +266,21 @@ describe('PrCreationForm image previews', () => {
     container.remove();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it('shows which work items will link and which come from another organization', async () => {
+    await act(async () => {
+      root.render(
+        createElement(PrCreationForm, {
+          taskId: 'task-id',
+          projectId: 'project-id',
+          onSuccess: vi.fn(),
+          onCancel: vi.fn(),
+        }),
+      );
+    });
+    expect(container.textContent).toContain('Will link AB#201, AB#405 to this PR');
+    expect(container.textContent).toContain('Skipping AB#522.');
   });
 
   it('wires ready and removed previews through the production form', async () => {

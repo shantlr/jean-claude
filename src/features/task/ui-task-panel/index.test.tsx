@@ -4,6 +4,7 @@ import { act, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Task, TaskStep } from '@shared/types';
+import type { AzureDevOpsWorkItem } from '@/lib/api';
 
 import { RootKeyboardBindings } from '@/common/context/keyboard-bindings';
 import { RootOverlay } from '@/common/context/overlay';
@@ -62,6 +63,8 @@ const mocks = vi.hoisted(() => ({
   startCommand: vi.fn(),
   steps: [] as TaskStep[] | undefined,
   taskStatus: 'waiting' as Task['status'],
+  updateTask: vi.fn(),
+  workItemsConfigured: false,
   taskType: 'pr-review' as Task['type'],
 }));
 
@@ -93,7 +96,7 @@ vi.mock('@/hooks/use-tasks', () => ({
   useDeleteWorktree: mutation,
   useSetTaskMode: mutation,
   useToggleTaskUserCompleted: mutation,
-  useUpdateTask: mutation,
+  useUpdateTask: () => ({ ...mutation(), mutateAsync: mocks.updateTask }),
 }));
 
 vi.mock('@/hooks/use-projects', () => ({
@@ -105,10 +108,44 @@ vi.mock('@/hooks/use-projects', () => ({
       defaultAgentBackend: 'claude-code',
       defaultBranch: 'main',
       protectedBranches: [],
+      ...(mocks.workItemsConfigured && {
+        workItemProviderId: 'boards-provider',
+        workItemProjectId: 'boards-project',
+        workItemProjectName: 'Boards',
+      }),
     },
   }),
   useProjectFeatureMap: () => ({ data: null }),
   useProjectIsGitRepository: () => ({ data: true }),
+}));
+
+vi.mock('@/features/work-item/ui-work-item-workspace', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/features/work-item/ui-work-item-workspace')>(),
+  WorkItemWorkspace: ({
+    selection,
+  }: {
+    selection: {
+      selectedWorkItemIds: string[];
+      onToggleSelect: (item: AzureDevOpsWorkItem) => void;
+      onClearSelection: () => void;
+    };
+  }) => (
+    <>
+      <output>{selection.selectedWorkItemIds.join(',')}</output>
+      <button
+        onClick={() =>
+          selection.onToggleSelect({
+            id: 101,
+            url: 'https://dev.azure.com/org/boards/_workitems/edit/101',
+            fields: {},
+          })
+        }
+      >
+        Toggle item 101
+      </button>
+      <button onClick={selection.onClearSelection}>Clear selected items</button>
+    </>
+  ),
 }));
 
 vi.mock('@/hooks/use-pr-workspace-actions', () => ({
@@ -507,6 +544,8 @@ describe('TaskPanel zero-step PR workspace', () => {
     mocks.commands = [];
     mocks.steps = [];
     mocks.taskStatus = 'waiting';
+    mocks.workItemsConfigured = false;
+    mocks.updateTask.mockReset().mockResolvedValue(undefined);
     mocks.taskType = 'pr-review';
     mocks.createStep.mockReset().mockImplementation(async () => {
       const step = createStep();
@@ -570,6 +609,45 @@ describe('TaskPanel zero-step PR workspace', () => {
     expect(
       mocks.commands.some((command) => command.label === 'Toggle Task Settings'),
     ).toBe(true);
+  });
+
+  it('keeps the submitted work-item selection fixed until the save finishes', async () => {
+    mocks.workItemsConfigured = true;
+    let finishSave!: () => void;
+    const save = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    mocks.updateTask.mockReturnValueOnce(save);
+    await renderPanel();
+
+    const taskMenu = container.querySelector<HTMLButtonElement>('[title^="Task menu"]');
+    await act(async () => taskMenu!.click());
+    await act(async () => findButton('Link Work Items').click());
+    await act(async () => findButton('Toggle item 101').click());
+
+    const saveHandler = mocks.commands
+      .filter((command) => command.label === 'Save Work Items')
+      .at(-1)?.handler;
+    if (!saveHandler) throw new Error('Missing Save Work Items command');
+    await act(async () => { saveHandler(); });
+
+    await act(async () => {
+      findButton('Toggle item 101').click();
+      findButton('Clear selected items').click();
+      findButton('Cancel').click();
+      saveHandler();
+    });
+    expect(document.querySelector('output')?.textContent).toBe('101');
+    expect(mocks.updateTask).toHaveBeenCalledExactlyOnceWith({
+      id: 'task-1',
+      data: {
+        workItemIds: ['101'],
+        workItemUrls: ['https://dev.azure.com/org/boards/_workitems/edit/101'],
+      },
+    });
+
+    await act(async () => finishSave());
+    expect(document.querySelector('output')).toBeNull();
   });
 
   it('wires actual RunButton, explicit logs, PR route, and hides settings commands', async () => {

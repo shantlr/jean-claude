@@ -66,6 +66,7 @@ import { CompleteTaskDialog } from '@/features/task/ui-task-panel/complete-task-
 import { FeedItemDeviceBadge } from './feed-item-device-badge';
 import { formatRelativeTime } from '@/lib/time';
 import { getRunCommandDisplayName } from '@shared/run-command-types';
+import { getTaskWorkItemUrlsById } from '@shared/task-work-item-links';
 import type { MobilePreviewDeviceAssignment } from '@shared/mobile-simulator-types';
 import { PrAutoComplete } from '@/features/pull-request/ui-pr-auto-complete';
 import { ProjectLogoBackground } from '@/features/project/ui-project-logo';
@@ -760,9 +761,14 @@ export function FeedItemCard({
   );
 
   const handleWorkItemClick = useCallback(
-    (e: React.MouseEvent, workItemId: string, workItemUrl?: string) => {
+    (e: React.MouseEvent, workItemId: string) => {
       e.stopPropagation();
-      if (isModifiedClick(e) && openExternalUrl(workItemUrl)) {
+      if (
+        isModifiedClick(e) &&
+        openExternalUrl(
+          getTaskWorkItemUrlsById(item.workItemUrls).get(workItemId),
+        )
+      ) {
         return;
       }
       const numericId = Number(workItemId);
@@ -772,7 +778,7 @@ export function FeedItemCard({
         workItemId: numericId,
       });
     },
-    [item.projectId],
+    [item.projectId, item.workItemUrls],
   );
 
   return (
@@ -909,9 +915,7 @@ export function FeedItemCard({
                       label={`#${wiId}`}
                       type={item.workItemTypes?.[index]}
                       isFocused={currentWorkItemId === wiId}
-                      onClick={(e) =>
-                        handleWorkItemClick(e, wiId, item.workItemUrls?.[index])
-                      }
+                      onClick={(e) => handleWorkItemClick(e, wiId)}
                     />
                   ))}
                   <WorkItemStatusChips matches={item.workItemStatusChips} />
@@ -1398,9 +1402,14 @@ function SubtaskRow({
   }, [navigate, child.taskId]);
 
   const handleWorkItemClick = useCallback(
-    (e: React.MouseEvent, workItemId: string, workItemUrl?: string) => {
+    (e: React.MouseEvent, workItemId: string) => {
       e.stopPropagation();
-      if (isModifiedClick(e) && openExternalUrl(workItemUrl)) {
+      if (
+        isModifiedClick(e) &&
+        openExternalUrl(
+          getTaskWorkItemUrlsById(child.workItemUrls).get(workItemId),
+        )
+      ) {
         return;
       }
       const numericId = Number(workItemId);
@@ -1410,7 +1419,7 @@ function SubtaskRow({
         workItemId: numericId,
       });
     },
-    [child.projectId],
+    [child.projectId, child.workItemUrls],
   );
 
   const childNeedsPermission = child.attention === 'needs-permission';
@@ -1552,9 +1561,7 @@ function SubtaskRow({
                 label={`#${wiId}`}
                 type={child.workItemTypes?.[index]}
                 isFocused={currentWorkItemId === wiId}
-                onClick={(e) =>
-                  handleWorkItemClick(e, wiId, child.workItemUrls?.[index])
-                }
+                onClick={(e) => handleWorkItemClick(e, wiId)}
               />
             ))}
             <WorkItemStatusChips matches={child.workItemStatusChips} />

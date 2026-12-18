@@ -142,6 +142,35 @@ describe('FeedItemCard work-item status chips', () => {
     container.remove();
   });
 
+  it('opens the clicked work item even when a legacy task stored URLs out of order', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const firstUrl = 'https://dev.azure.com/org/project/_workitems/edit/101';
+    const secondUrl = 'https://dev.azure.com/org/project/_workitems/edit/102';
+    try {
+      await act(() =>
+        root.render(
+          <FeedItemCard
+            item={{
+              ...item(),
+              workItemIds: ['101', '102'],
+              workItemUrls: [secondUrl, firstUrl],
+            }}
+          />,
+        ),
+      );
+      const chip = [...container.querySelectorAll('button')].find(
+        (button) => button.textContent?.endsWith('#102'),
+      );
+      if (!chip) throw new Error('Work item chip not found');
+      await act(() => {
+        chip.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+      });
+      expect(open).toHaveBeenCalledWith(secondUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('renders status chips with matching IDs in the tooltip', async () => {
     await act(() =>
       root.render(

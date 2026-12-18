@@ -1,6 +1,7 @@
 import type { FeedItem, FeedItemAttention } from '@shared/feed-types';
 import type { Task, TaskStatus, TaskStepStatus } from '@shared/types';
 import type { CacheEvent } from '@shared/cache-events';
+import { getTaskWorkItemUrlsById } from '@shared/task-work-item-links';
 
 import {
   appendProjectToIndex,
@@ -349,6 +350,17 @@ function upsertTaskFeedDocument(task: Task) {
   const existingItem = findTaskFeedItem(items, task.id);
   if (existingItem) {
     nextItem = { ...existingItem, ...nextItem };
+    if (
+      existingItem.projectId === nextItem.projectId &&
+      existingItem.workItemUrls?.length &&
+      nextItem.workItemIds?.length
+    ) {
+      const savedUrls = getTaskWorkItemUrlsById(nextItem.workItemUrls);
+      const cachedUrls = getTaskWorkItemUrlsById(existingItem.workItemUrls);
+      nextItem.workItemUrls = nextItem.workItemIds.map(
+        (id) => savedUrls.get(id) ?? cachedUrls.get(id) ?? '',
+      );
+    }
   }
 
   const withoutExisting = removeTaskFeedItemFromList(items, task.id);

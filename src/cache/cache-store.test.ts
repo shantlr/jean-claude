@@ -601,6 +601,33 @@ describe('cache store foundation', () => {
     expect(cache$.resources['feed:tasks'].get()?.stale).toBe(true);
   });
 
+  it('keeps recovered work-item links when a task update still includes those IDs', () => {
+    const recoveredUrl = 'https://dev.azure.com/org/boards/_workitems/edit/101';
+    const removedUrl = 'https://dev.azure.com/org/boards/_workitems/edit/202';
+    const latestUrl = 'https://dev.azure.com/org/boards/_workitems/edit/303';
+    applyCacheEvent({ type: 'project.upsert', project: createProject() });
+    setDocumentResource('feed:tasks', [
+      createFeedItem({
+        id: 'task:task-1',
+        taskId: 'task-1',
+        workItemIds: ['101', '202'],
+        workItemUrls: [recoveredUrl, removedUrl],
+      }),
+    ]);
+
+    applyCacheEvent({
+      type: 'task.upsert',
+      task: createTask({
+        workItemIds: ['303', '101'],
+        workItemUrls: [latestUrl, ''],
+      }),
+    });
+
+    expect(cache$.documents['feed:tasks'].data.get()).toMatchObject([
+      { workItemIds: ['303', '101'], workItemUrls: [latestUrl, recoveredUrl] },
+    ]);
+  });
+
   it('keeps existing active feed items when task project is not cached', () => {
     setDocumentResource('feed:tasks', [
       createFeedItem({ id: 'task:task-1', taskId: 'task-1' }),
