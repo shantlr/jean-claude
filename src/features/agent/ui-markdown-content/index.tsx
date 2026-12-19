@@ -40,6 +40,7 @@ import { isGifBlobPreviewUrl } from '@/lib/blob-preview-url';
 import { MermaidDiagram } from '@/features/common/ui-mermaid-diagram';
 import { Modal } from '@/common/ui/modal';
 import { ModalArbitrationScope } from '@/common/context/modal-arbitration';
+import { Tooltip } from '@/common/ui/tooltip';
 
 import {
   createGifFrameCache,
@@ -405,6 +406,138 @@ function getLocalFileLinkAction({
 const InsideLinkContext = React.createContext(false);
 const INLINE_CODE_CLASS_NAME =
   'border-line-soft bg-bg-2 text-acc-ink rounded border px-1.5 py-0.5 font-mono text-[11.5px]';
+
+function formatLineRange({
+  lineStart,
+  lineEnd,
+}: {
+  lineStart?: number;
+  lineEnd?: number;
+}) {
+  if (!lineStart) return '';
+  return lineEnd && lineEnd !== lineStart
+    ? `:${lineStart}-${lineEnd}`
+    : `:${lineStart}`;
+}
+
+/** Hover tooltip revealing where a transcript link points (file path or URL). */
+function LinkTargetTooltip({
+  target,
+  children,
+}: {
+  target: string;
+  children: React.ReactElement;
+}) {
+  return (
+    <Tooltip
+      triggerClassName="inline"
+      delay={300}
+      dismissOnPress
+      className="max-w-[min(640px,90vw)]"
+      content={
+        <span className="font-mono text-[11px] [overflow-wrap:anywhere]">
+          {target}
+        </span>
+      }
+    >
+      {children}
+    </Tooltip>
+  );
+}
+
+type MarkdownLinkContextValue = {
+  onFilePathClick?: (
+    filePath: string,
+    lineStart?: number,
+    lineEnd?: number,
+  ) => void;
+  localPathRoot?: string | null;
+  onImageOpen: (image: { src: string; alt: string }) => void;
+};
+
+const MarkdownLinkContext = React.createContext<MarkdownLinkContextValue>({
+  onImageOpen: () => {},
+});
+
+const LINK_CLASS_NAME =
+  'text-acc-ink border-acc-line hover:text-ink-0 hover:border-acc-ink border-b no-underline transition-colors';
+
+/**
+ * Stable `a` renderer for ReactMarkdown. Kept at module level (not inline in
+ * `components`) so streaming re-renders don't remount it and reset the hover
+ * tooltip timer.
+ */
+function MarkdownLink({
+  href,
+  children,
+}: {
+  href?: string;
+  children?: ReactNode;
+}) {
+  const { onFilePathClick, localPathRoot, onImageOpen } =
+    React.useContext(MarkdownLinkContext);
+
+  if (href?.startsWith('azure-devops-mention:')) {
+    return (
+      <span className="text-acc-ink font-medium">
+        <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
+      </span>
+    );
+  }
+
+  const localFile = parseLocalFileLink(href);
+  const localFileAction = localFile
+    ? getLocalFileLinkAction({
+        path: localFile.path,
+        hasFilePreview: !!onFilePathClick,
+        localPathRoot,
+      })
+    : null;
+  if (localFile && localFileAction) {
+    // Show the resolved absolute path when the worktree root is known.
+    const displayPath =
+      toAbsoluteLocalPath({ path: localFile.path, localPathRoot }) ??
+      localFile.path;
+    return (
+      <LinkTargetTooltip target={`${displayPath}${formatLineRange(localFile)}`}>
+        <a
+          href={href}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            openLocalFileLink({
+              ...localFile,
+              ...localFileAction,
+              onFilePathClick,
+              onImageOpen,
+            });
+          }}
+          className={`${LINK_CLASS_NAME} cursor-pointer`}
+        >
+          <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
+        </a>
+      </LinkTargetTooltip>
+    );
+  }
+
+  if (href && isBareUrlLink(href, children)) {
+    return <MarkdownUrlChip url={href} />;
+  }
+
+  const link = (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={LINK_CLASS_NAME}
+    >
+      <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
+    </a>
+  );
+  if (!href) return link;
+  // Unhandled links show their raw target: it is what a click will follow.
+  return <LinkTargetTooltip target={href}>{link}</LinkTargetTooltip>;
+}
 
 function MarkdownUrlChip({
   url,
@@ -1621,6 +1754,29 @@ export function MarkdownContent({
     src: string;
     alt: string;
   } | null>(null);
+  // Callers often pass a fresh handler each render; route through a ref so
+  // the memoized markdown components below stay stable.
+  const onFilePathClickRef = useRef(onFilePathClick);
+  useEffect(() => {
+    onFilePathClickRef.current = onFilePathClick;
+  }, [onFilePathClick]);
+  const hasFilePreview = !!onFilePathClick;
+  const stableOnFilePathClick = useMemo(
+    () =>
+      hasFilePreview
+        ? (filePath: string, lineStart?: number, lineEnd?: number) =>
+            onFilePathClickRef.current?.(filePath, lineStart, lineEnd)
+        : undefined,
+    [hasFilePreview],
+  );
+  const linkContextValue = useMemo<MarkdownLinkContextValue>(
+    () => ({
+      onFilePathClick: stableOnFilePathClick,
+      localPathRoot,
+      onImageOpen: setSelectedImage,
+    }),
+    [stableOnFilePathClick, localPathRoot],
+  );
   const normalizedContent = useMemo(
     () => normalizeMarkdownContent(content),
     [content],
@@ -1670,6 +1826,255 @@ export function MarkdownContent({
       ),
     [allowBlobImages, resolvedExtractedContent.images],
   );
+  // Memoized so streaming re-renders don't hand ReactMarkdown new component
+  // types, which would remount every paragraph/link (and reset hover state).
+  const markdownComponents = useMemo<
+    NonNullable<React.ComponentProps<typeof ReactMarkdown>['components']>
+  >(
+    () => ({
+    p: ({ children }) => {
+      const hasLabel = startsWithSectionLabel(children);
+      const renderedChildren = hasLabel
+        ? promoteSectionLabel(children)
+        : children;
+
+      return (
+        <p
+          className={clsx(
+            'mb-[13px] text-pretty whitespace-pre-line last:mb-0',
+            hasLabel && 'mt-[22px] first:mt-0',
+          )}
+        >
+          {typeof renderedChildren === 'string' ? (
+            <TextWithFilePaths
+              text={renderedChildren}
+              onFilePathClick={stableOnFilePathClick}
+            />
+          ) : (
+            renderedChildren
+          )}
+        </p>
+      );
+    },
+    code: ({ className, children, ...props }) => {
+      const matchLang = /language-(\w+)/.exec(className || '');
+      const isInline =
+        !matchLang &&
+        (typeof children !== 'string' || !children.includes('\n'));
+
+      if (isInline) {
+        if (typeof children === 'string') {
+          if (
+            linkInlineUrls &&
+            /^https?:\/\/\S+$/i.test(children) &&
+            URL.canParse(children)
+          ) {
+            return <MarkdownUrlChip url={children} showFullUrl />;
+          }
+
+          const imagePath = getInlineImagePath({
+            text: children,
+            localPathRoot,
+          });
+          if (imagePath) {
+            return (
+              <InlineImagePathCode
+                path={imagePath}
+                label={children}
+                onImageOpen={setSelectedImage}
+              />
+            );
+          }
+        }
+
+        return (
+          <code
+            className={INLINE_CODE_CLASS_NAME}
+            {...props}
+          >
+            {children}
+          </code>
+        );
+      }
+
+      const code = String(children).replace(/\n$/, '');
+      if (renderMermaid && matchLang?.[1].toLowerCase() === 'mermaid') {
+        return (
+          <MermaidDiagram
+            source={code}
+            className="border-line bg-surface-0 overflow-x-auto rounded-sm border p-3 text-center [&_svg]:mx-auto [&_svg]:max-w-full"
+          />
+        );
+      }
+
+      return (
+        <CodeBlock
+          language={matchLang ? matchLang[1] : 'text'}
+          code={code}
+        />
+      );
+    },
+    pre: ({ children }) => <>{children}</>,
+    a: MarkdownLink,
+    ul: ({ children }) => (
+      <ul className="jc-markdown-ul mb-3 list-none space-y-1.5 pl-0">
+        {children}
+      </ul>
+    ),
+    ol: ({ children }) => (
+      <ol className="jc-markdown-ol mb-3 list-none space-y-1.5 pl-0">
+        {children}
+      </ol>
+    ),
+    li: ({ children }) => (
+      <li className="jc-markdown-li relative ml-0 leading-[1.6] [&>*:first-child]:inline [&>ol]:mt-1.5 [&>ul]:mt-1.5">
+        {children}
+      </li>
+    ),
+    h1: ({ children }) => (
+      <h1 className="border-line text-acc-ink mb-3.5 border-b pb-2.5 text-lg leading-[1.3] font-semibold tracking-[-0.015em]">
+        {children}
+      </h1>
+    ),
+    h2: ({ children }) => (
+      <h2 className="border-line-soft text-acc-ink mt-[26px] mb-2.5 border-b pb-2 text-[14.5px] leading-[1.3] font-semibold tracking-[-0.015em]">
+        {children}
+      </h2>
+    ),
+    h3: ({ children }) => (
+      <h3 className="text-acc-ink mt-5 mb-2 text-[12.5px] leading-[1.3] font-semibold tracking-[0.7px] uppercase">
+        {children}
+      </h3>
+    ),
+    h4: ({ children }) => (
+      <h4 className="text-ink-0 mt-4 mb-1.5 text-[13px] leading-[1.3] font-semibold tracking-[-0.015em]">
+        {children}
+      </h4>
+    ),
+    strong: ({ children }) => (
+      <strong className="text-ink-0 font-semibold">
+        {children}
+      </strong>
+    ),
+    blockquote: ({ children }) => {
+      const calloutKind = getCalloutKind(children);
+      const isWarning = calloutKind === 'warning';
+
+      return (
+        <blockquote
+          className={clsx(
+            'mb-4 rounded-lg border border-l-2 px-3.5 py-3 not-italic',
+            isWarning
+              ? 'bg-status-run-soft border-status-run/40'
+              : 'bg-acc-soft border-acc-line',
+          )}
+        >
+          {calloutKind && (
+            <span
+              className={clsx(
+                'mb-1.5 inline-flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.7px] uppercase',
+                isWarning ? 'text-status-run' : 'text-acc-ink',
+              )}
+            >
+              <span
+                className={clsx(
+                  'text-bg-0 flex h-3.5 w-3.5 items-center justify-center rounded-full font-serif text-[9px] font-black italic',
+                  isWarning ? 'bg-status-run' : 'bg-acc',
+                )}
+              >
+                i
+              </span>
+              {isWarning ? 'Warning' : 'Note'}
+            </span>
+          )}
+          <div className="text-ink-2 [&_strong]:text-acc-ink text-[12.5px] leading-[1.6] [&_p]:mb-0 [&_p+p]:mt-2">
+            {children}
+          </div>
+        </blockquote>
+      );
+    },
+    // Must be a stable module-level reference: react-markdown uses
+    // these as element types, so an inline arrow would get a new
+    // identity every render and remount the table — wiping the
+    // layout toggle and closing the modal mid-stream.
+    table: MarkdownTableRenderer,
+    th: ({ children }) => (
+      // No `sticky top-0`: `overflow-x-auto` computes overflow-y to
+      // `auto` too, making the wrapper a scrollport with zero
+      // vertical travel, so a sticky header would never move.
+      <th className="border-line-soft bg-bg-2 text-ink-0 min-w-[10rem] max-w-[26rem] border px-3 py-2 text-left align-bottom font-semibold">
+        {children}
+      </th>
+    ),
+    tr: ({ children }) => (
+      <tr className="even:bg-bg-1/40 hover:bg-bg-2/60 transition-colors">
+        {children}
+      </tr>
+    ),
+    td: ({ children }) => (
+      <td className="border-line-soft min-w-[10rem] max-w-[26rem] border px-3 py-2 align-top leading-[1.6] break-words [&_code]:break-all [&_code]:whitespace-pre-wrap">
+        {children}
+      </td>
+    ),
+    hr: () => <hr className="border-line my-[22px]" />,
+    img: ({ src, alt, title, style, ...props }) => {
+      if (imagePresentation === 'footer-thumbnails') {
+        return null;
+      }
+
+      // Don't render if src is empty or undefined
+      if (!src) {
+        console.log(
+          '[MarkdownContent] Skipping img with empty src',
+        );
+        return null;
+      }
+
+      const resolvedAlt = alt || '';
+      const interactive = interactiveImages;
+      const requestedSize = getMarkdownImageSizeFromTitle(title);
+      const renderedTitle = requestedSize ? undefined : title;
+
+      if (isGifSource(src)) {
+        return (
+          <GifFrameScrubber
+            src={src}
+            alt={resolvedAlt}
+            imageClassName={imageClassName}
+            interactive={interactive}
+            requestedSize={requestedSize}
+            onOpen={() =>
+              setSelectedImage({ src, alt: resolvedAlt })
+            }
+          />
+        );
+      }
+
+      return (
+        <MarkdownImage
+          src={src}
+          alt={resolvedAlt}
+          title={renderedTitle}
+          imageClassName={imageClassName}
+          interactive={interactive}
+          requestedSize={requestedSize}
+          style={style}
+          onOpen={() => setSelectedImage({ src, alt: resolvedAlt })}
+          {...props}
+        />
+      );
+    },
+    }),
+    [
+      stableOnFilePathClick,
+      imageClassName,
+      imagePresentation,
+      interactiveImages,
+      linkInlineUrls,
+      localPathRoot,
+      renderMermaid,
+    ],
+  );
   return (
     <>
       <div className="jc-markdown text-ink-1 w-fit max-w-full min-w-0 text-[12.5px] leading-[1.66] break-words">
@@ -1686,301 +2091,17 @@ export function MarkdownContent({
               key={segmentIndex}
               value={segment.content}
             >
+            <MarkdownLinkContext.Provider value={linkContextValue}>
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               urlTransform={(url, key, node) =>
                 customUrlTransform(url, key, node, allowBlobImages)
               }
-              components={{
-                p: ({ children }) => {
-                  const hasLabel = startsWithSectionLabel(children);
-                  const renderedChildren = hasLabel
-                    ? promoteSectionLabel(children)
-                    : children;
-
-                  return (
-                    <p
-                      className={clsx(
-                        'mb-[13px] text-pretty whitespace-pre-line last:mb-0',
-                        hasLabel && 'mt-[22px] first:mt-0',
-                      )}
-                    >
-                      {typeof renderedChildren === 'string' ? (
-                        <TextWithFilePaths
-                          text={renderedChildren}
-                          onFilePathClick={onFilePathClick}
-                        />
-                      ) : (
-                        renderedChildren
-                      )}
-                    </p>
-                  );
-                },
-                code: ({ className, children, ...props }) => {
-                  const matchLang = /language-(\w+)/.exec(className || '');
-                  const isInline =
-                    !matchLang &&
-                    (typeof children !== 'string' || !children.includes('\n'));
-
-                  if (isInline) {
-                    if (typeof children === 'string') {
-                      if (
-                        linkInlineUrls &&
-                        /^https?:\/\/\S+$/i.test(children) &&
-                        URL.canParse(children)
-                      ) {
-                        return <MarkdownUrlChip url={children} showFullUrl />;
-                      }
-
-                      const imagePath = getInlineImagePath({
-                        text: children,
-                        localPathRoot,
-                      });
-                      if (imagePath) {
-                        return (
-                          <InlineImagePathCode
-                            path={imagePath}
-                            label={children}
-                            onImageOpen={setSelectedImage}
-                          />
-                        );
-                      }
-                    }
-
-                    return (
-                      <code
-                        className={INLINE_CODE_CLASS_NAME}
-                        {...props}
-                      >
-                        {children}
-                      </code>
-                    );
-                  }
-
-                  const code = String(children).replace(/\n$/, '');
-                  if (renderMermaid && matchLang?.[1].toLowerCase() === 'mermaid') {
-                    return (
-                      <MermaidDiagram
-                        source={code}
-                        className="border-line bg-surface-0 overflow-x-auto rounded-sm border p-3 text-center [&_svg]:mx-auto [&_svg]:max-w-full"
-                      />
-                    );
-                  }
-
-                  return (
-                    <CodeBlock
-                      language={matchLang ? matchLang[1] : 'text'}
-                      code={code}
-                    />
-                  );
-                },
-                pre: ({ children }) => <>{children}</>,
-                a: ({ href, children }) => {
-                  if (href?.startsWith('azure-devops-mention:')) {
-                    return (
-                      <span className="text-acc-ink font-medium">
-                        <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
-                      </span>
-                    );
-                  }
-
-                  const localFile = parseLocalFileLink(href);
-                  const localFileAction = localFile
-                    ? getLocalFileLinkAction({
-                        path: localFile.path,
-                        hasFilePreview: !!onFilePathClick,
-                        localPathRoot,
-                      })
-                    : null;
-                  if (localFile && localFileAction) {
-                    return (
-                      <a
-                        href={href}
-                        title={localFile.path}
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          openLocalFileLink({
-                            ...localFile,
-                            ...localFileAction,
-                            onFilePathClick,
-                            onImageOpen: setSelectedImage,
-                          });
-                        }}
-                        className="text-acc-ink border-acc-line hover:text-ink-0 hover:border-acc-ink cursor-pointer border-b no-underline transition-colors"
-                      >
-                        <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
-                      </a>
-                    );
-                  }
-
-                  if (href && isBareUrlLink(href, children)) {
-                    return <MarkdownUrlChip url={href} />;
-                  }
-
-                  return (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-acc-ink border-acc-line hover:text-ink-0 hover:border-acc-ink border-b no-underline transition-colors"
-                    >
-                      <InsideLinkContext.Provider value>{children}</InsideLinkContext.Provider>
-                    </a>
-                  );
-                },
-                ul: ({ children }) => (
-                  <ul className="jc-markdown-ul mb-3 list-none space-y-1.5 pl-0">
-                    {children}
-                  </ul>
-                ),
-                ol: ({ children }) => (
-                  <ol className="jc-markdown-ol mb-3 list-none space-y-1.5 pl-0">
-                    {children}
-                  </ol>
-                ),
-                li: ({ children }) => (
-                  <li className="jc-markdown-li relative ml-0 leading-[1.6] [&>*:first-child]:inline [&>ol]:mt-1.5 [&>ul]:mt-1.5">
-                    {children}
-                  </li>
-                ),
-                h1: ({ children }) => (
-                  <h1 className="border-line text-acc-ink mb-3.5 border-b pb-2.5 text-lg leading-[1.3] font-semibold tracking-[-0.015em]">
-                    {children}
-                  </h1>
-                ),
-                h2: ({ children }) => (
-                  <h2 className="border-line-soft text-acc-ink mt-[26px] mb-2.5 border-b pb-2 text-[14.5px] leading-[1.3] font-semibold tracking-[-0.015em]">
-                    {children}
-                  </h2>
-                ),
-                h3: ({ children }) => (
-                  <h3 className="text-acc-ink mt-5 mb-2 text-[12.5px] leading-[1.3] font-semibold tracking-[0.7px] uppercase">
-                    {children}
-                  </h3>
-                ),
-                h4: ({ children }) => (
-                  <h4 className="text-ink-0 mt-4 mb-1.5 text-[13px] leading-[1.3] font-semibold tracking-[-0.015em]">
-                    {children}
-                  </h4>
-                ),
-                strong: ({ children }) => (
-                  <strong className="text-ink-0 font-semibold">
-                    {children}
-                  </strong>
-                ),
-                blockquote: ({ children }) => {
-                  const calloutKind = getCalloutKind(children);
-                  const isWarning = calloutKind === 'warning';
-
-                  return (
-                    <blockquote
-                      className={clsx(
-                        'mb-4 rounded-lg border border-l-2 px-3.5 py-3 not-italic',
-                        isWarning
-                          ? 'bg-status-run-soft border-status-run/40'
-                          : 'bg-acc-soft border-acc-line',
-                      )}
-                    >
-                      {calloutKind && (
-                        <span
-                          className={clsx(
-                            'mb-1.5 inline-flex items-center gap-1.5 text-[10.5px] font-semibold tracking-[0.7px] uppercase',
-                            isWarning ? 'text-status-run' : 'text-acc-ink',
-                          )}
-                        >
-                          <span
-                            className={clsx(
-                              'text-bg-0 flex h-3.5 w-3.5 items-center justify-center rounded-full font-serif text-[9px] font-black italic',
-                              isWarning ? 'bg-status-run' : 'bg-acc',
-                            )}
-                          >
-                            i
-                          </span>
-                          {isWarning ? 'Warning' : 'Note'}
-                        </span>
-                      )}
-                      <div className="text-ink-2 [&_strong]:text-acc-ink text-[12.5px] leading-[1.6] [&_p]:mb-0 [&_p+p]:mt-2">
-                        {children}
-                      </div>
-                    </blockquote>
-                  );
-                },
-                // Must be a stable module-level reference: react-markdown uses
-                // these as element types, so an inline arrow would get a new
-                // identity every render and remount the table — wiping the
-                // layout toggle and closing the modal mid-stream.
-                table: MarkdownTableRenderer,
-                th: ({ children }) => (
-                  // No `sticky top-0`: `overflow-x-auto` computes overflow-y to
-                  // `auto` too, making the wrapper a scrollport with zero
-                  // vertical travel, so a sticky header would never move.
-                  <th className="border-line-soft bg-bg-2 text-ink-0 min-w-[10rem] max-w-[26rem] border px-3 py-2 text-left align-bottom font-semibold">
-                    {children}
-                  </th>
-                ),
-                tr: ({ children }) => (
-                  <tr className="even:bg-bg-1/40 hover:bg-bg-2/60 transition-colors">
-                    {children}
-                  </tr>
-                ),
-                td: ({ children }) => (
-                  <td className="border-line-soft min-w-[10rem] max-w-[26rem] border px-3 py-2 align-top leading-[1.6] break-words [&_code]:break-all [&_code]:whitespace-pre-wrap">
-                    {children}
-                  </td>
-                ),
-                hr: () => <hr className="border-line my-[22px]" />,
-                img: ({ src, alt, title, style, ...props }) => {
-                  if (imagePresentation === 'footer-thumbnails') {
-                    return null;
-                  }
-
-                  // Don't render if src is empty or undefined
-                  if (!src) {
-                    console.log(
-                      '[MarkdownContent] Skipping img with empty src',
-                    );
-                    return null;
-                  }
-
-                  const resolvedAlt = alt || '';
-                  const interactive = interactiveImages;
-                  const requestedSize = getMarkdownImageSizeFromTitle(title);
-                  const renderedTitle = requestedSize ? undefined : title;
-
-                  if (isGifSource(src)) {
-                    return (
-                      <GifFrameScrubber
-                        src={src}
-                        alt={resolvedAlt}
-                        imageClassName={imageClassName}
-                        interactive={interactive}
-                        requestedSize={requestedSize}
-                        onOpen={() =>
-                          setSelectedImage({ src, alt: resolvedAlt })
-                        }
-                      />
-                    );
-                  }
-
-                  return (
-                    <MarkdownImage
-                      src={src}
-                      alt={resolvedAlt}
-                      title={renderedTitle}
-                      imageClassName={imageClassName}
-                      interactive={interactive}
-                      requestedSize={requestedSize}
-                      style={style}
-                      onOpen={() => setSelectedImage({ src, alt: resolvedAlt })}
-                      {...props}
-                    />
-                  );
-                },
-              }}
+              components={markdownComponents}
             >
               {segment.content}
             </ReactMarkdown>
+            </MarkdownLinkContext.Provider>
             </MarkdownSourceContext.Provider>
           ),
         )}

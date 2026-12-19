@@ -273,3 +273,76 @@ describe('MarkdownContent local file links', () => {
     expect(getImageUrl).not.toHaveBeenCalled();
   });
 });
+
+describe('link path tooltips', () => {
+  it('shows the file path and line range when hovering a local link', async () => {
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        root.render(
+          <MarkdownContent
+            content="[Design plan](docs/plans/design.md#L10-L20)"
+            onFilePathClick={vi.fn()}
+          />,
+        );
+      });
+      const link = container.querySelector('a');
+      expect(link?.getAttribute('title')).toBeNull();
+      act(() => {
+        link?.parentElement?.dispatchEvent(
+          new MouseEvent('mouseover', { bubbles: true }),
+        );
+      });
+      await act(async () => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+        'docs/plans/design.md:10-20',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the hover timer alive when streaming content re-renders', async () => {
+    vi.useFakeTimers();
+    try {
+      const onFilePathClick = vi.fn();
+      const renderContent = (suffix: string) =>
+        root.render(
+          <MarkdownContent
+            content={`[plan](docs/plan.md) ${suffix}`}
+            onFilePathClick={onFilePathClick}
+          />,
+        );
+      await act(async () => renderContent('a'));
+      const link = container.querySelector('a');
+      act(() => {
+        link?.parentElement?.dispatchEvent(
+          new MouseEvent('mouseover', { bubbles: true }),
+        );
+      });
+      // A streaming update lands before the 300ms delay elapses.
+      await act(async () => {
+        vi.advanceTimersByTime(150);
+        renderContent('ab');
+      });
+      expect(container.querySelector('a')).toBe(link);
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+        'docs/plan.md',
+      );
+
+      act(() => {
+        link?.parentElement?.dispatchEvent(
+          new PointerEvent('pointerdown', { bubbles: true }),
+        );
+      });
+      expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -30,22 +30,31 @@ export function Tooltip({
   side = 'bottom',
   align = 'left',
   className,
+  triggerClassName = 'inline-flex',
   delay = 200,
   closeDelay,
   interactive = false,
   minWidth,
+  dismissOnPress = false,
 }: {
   children: ReactElement;
   content: ReactNode;
   side?: 'top' | 'bottom';
   align?: 'left' | 'right';
   className?: string;
+  /** Classes for the hover wrapper. Use `inline` to keep wrapping text flowing. */
+  triggerClassName?: string;
   delay?: number;
   /** Grace period before hiding, letting the mouse travel into the tooltip. */
   closeDelay?: number;
   /** Allow hovering/selecting inside the tooltip content. */
   interactive?: boolean;
   minWidth?: number;
+  /**
+   * Hide on click and only open on keyboard focus, so the tooltip doesn't
+   * linger over (or reopen after) whatever the click opened.
+   */
+  dismissOnPress?: boolean;
 }) {
   const resolvedCloseDelay = closeDelay ?? (interactive ? 300 : 0);
   const [isOpen, setIsOpen] = useState(false);
@@ -122,6 +131,17 @@ export function Tooltip({
     delayRef.current = setTimeout(() => setIsOpen(false), resolvedCloseDelay);
   };
 
+  const handlePointerDown = () => {
+    if (delayRef.current) clearTimeout(delayRef.current);
+    delayRef.current = null;
+    setIsOpen(false);
+  };
+
+  const handleFocus = (event: React.FocusEvent<HTMLElement>) => {
+    if (dismissOnPress && !isFocusVisible(event.target)) return;
+    handleMouseEnter();
+  };
+
   if (!isValidElement(children)) {
     throw new Error('Tooltip children must be a single ReactElement');
   }
@@ -129,10 +149,11 @@ export function Tooltip({
   const triggerElement = (
     <span
       ref={setTriggerElementNode}
-      className="inline-flex"
+      className={triggerClassName}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      onFocus={handleMouseEnter}
+      onPointerDown={dismissOnPress ? handlePointerDown : undefined}
+      onFocus={handleFocus}
       onBlur={handleMouseLeave}
     >
       {children}
@@ -186,4 +207,13 @@ export function Tooltip({
         )}
     </>
   );
+}
+
+function isFocusVisible(element: Element) {
+  try {
+    return element.matches(':focus-visible');
+  } catch {
+    // Selector unsupported (e.g. test DOMs): assume keyboard focus.
+    return true;
+  }
 }
