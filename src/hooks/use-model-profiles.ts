@@ -149,6 +149,8 @@ export function useEffectiveModelProfile(projectId?: string | null) {
     profile,
     profiles,
     activeProfileId,
+    /** The project's effective model policy; `undefined` while loading. */
+    policy,
     /**
      * The project's explicit pick, for callers that resolve a role themselves.
      * `resolveModelForRole` re-applies a `prefer` pin on top of

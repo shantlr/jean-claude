@@ -22,6 +22,7 @@ import {
 } from '@/hooks/use-model-profiles';
 import { api } from '@/lib/api';
 import type { BindingKey } from '@/common/context/keyboard-bindings/types';
+import { Kbd } from '@/common/ui/kbd';
 import { useOverlaysStore } from '@/stores/overlays';
 
 /**
@@ -77,6 +78,7 @@ export function ModelProfileSwitcher({
   overrideContent,
   onProfileActivated,
   onProfileSelected,
+  shortcutHint,
   align,
   side,
   className,
@@ -100,6 +102,11 @@ export function ModelProfileSwitcher({
   onProfileActivated?: (profileId: string) => void;
   /** Let a host coordinate activation with its own pending draft state. */
   onProfileSelected?: (profileId: string) => void;
+  /**
+   * Display-only hint for the host's "Cycle Model Profile" binding. The host
+   * registers the binding itself (it owns the cycle semantics).
+   */
+  shortcutHint?: BindingKey;
   align?: 'left' | 'right';
   side?: 'top' | 'bottom';
   className?: string;
@@ -181,6 +188,7 @@ export function ModelProfileSwitcher({
           {activeSummary && (
             <span className="text-ink-3 font-mono">{activeSummary}</span>
           )}
+          {shortcutHint && <Kbd shortcut={shortcutHint} className="ml-0.5" />}
         </button>
       }
     >

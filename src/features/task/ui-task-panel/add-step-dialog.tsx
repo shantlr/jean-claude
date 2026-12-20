@@ -55,6 +55,12 @@ import {
   useReviewComments,
 } from '@/stores/review-comments';
 import {
+  RESOLVED_MODEL_QUERY_KEY,
+  useActivateModelProfile,
+  useEffectiveModelProfile,
+  useResolvedModelForRole,
+} from '@/hooks/use-model-profiles';
+import {
   reviewCommentToPill,
   ReviewPillsQueue,
 } from '@/features/common/ui-review-pills';
@@ -75,6 +81,7 @@ import { getDefaultInteractionMode } from '@/lib/default-interaction-mode';
 import { IconButton } from '@/common/ui/icon-button';
 import { Input } from '@/common/ui/input';
 import { Kbd } from '@/common/ui/kbd';
+import { listSelectableProfiles, type ResolvedModel } from '@shared/model-profiles';
 import { Modal } from '@/common/ui/modal';
 import { ModelProfileSwitcher } from '@/features/agent/ui-model-profile-switcher';
 import { ModeSelector } from '@/features/agent/ui-mode-selector';
@@ -82,8 +89,9 @@ import { Textarea } from '@/common/ui/textarea';
 import { ThinkingSelector } from '@/features/agent/ui-thinking-selector';
 import { useBackendModels } from '@/hooks/use-backend-models';
 import { useCommands } from '@/common/hooks/use-commands';
+import { useQueryClient } from '@tanstack/react-query';
+import { useToastStore } from '@/stores/toasts';
 import { useRelatedTestCasesForWorkItems } from '@/hooks/use-work-items';
-import { useResolvedModelForRole } from '@/hooks/use-model-profiles';
 import { useSkills } from '@/hooks/use-skills';
 import { useTask } from '@/hooks/use-tasks';
 import { useWorkItemsByIds } from '@/hooks/use-work-items';
@@ -473,6 +481,64 @@ export function AddStepDialog({
     setUserTouchedSelection(true);
   }, [setUserTouchedSelection]);
 
+  // `cmd+j` cycles model profiles, mirroring the New Task overlay. Activating a
+  // profile re-seeds the step's model through the resolver, so — like a pick
+  // from the switcher — it supersedes any "Override this step only…" choice.
+  const queryClient = useQueryClient();
+  const addToast = useToastStore((state) => state.addToast);
+  const { profiles, effectiveProfileId, policy } =
+    useEffectiveModelProfile(projectId);
+  const { mutateAsync: activateProfile } = useActivateModelProfile(projectId);
+  // Target of the newest in-flight press. The optimistic active id only lands
+  // after `onMutate` awaits `cancelQueries`, so a fast double press would
+  // otherwise read the old id twice and activate the same profile twice.
+  const pendingProfileIdRef = useRef<string | null>(null);
+  // Presses are persisted in the order they were typed.
+  const activationQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingActivationsRef = useRef(0);
+  const cycleProfile = useCallback(() => {
+    if (projectId && !policy) return;
+    const selectable = listSelectableProfiles({ profiles, policy });
+    if (selectable.length === 0) return;
+    const currentIndex = selectable.findIndex(
+      (profile) =>
+        profile.id === (pendingProfileIdRef.current ?? effectiveProfileId),
+    );
+    const nextId = selectable[(currentIndex + 1) % selectable.length].id;
+    pendingProfileIdRef.current = nextId;
+    pendingActivationsRef.current += 1;
+
+    const run = activationQueueRef.current.then(() => activateProfile(nextId));
+    activationQueueRef.current = run.then(
+      async () => {
+        // Only a successful switch drops the step override; a rejected one
+        // keeps whatever the user had picked by hand.
+        userTouchedSelectionRef.current = false;
+        setUserTouchedSelection(false);
+        // Settle the resolved model before the queue drains, so a submit that
+        // waited on this queue reads the new profile's model.
+        await queryClient.refetchQueries({ queryKey: RESOLVED_MODEL_QUERY_KEY });
+      },
+      () => {
+        addToast({ message: 'Could not switch model profile.', type: 'error' });
+      },
+    ).finally(() => {
+      pendingActivationsRef.current -= 1;
+      if (pendingActivationsRef.current === 0) {
+        pendingProfileIdRef.current = null;
+      }
+    });
+  }, [
+    activateProfile,
+    addToast,
+    effectiveProfileId,
+    policy,
+    profiles,
+    projectId,
+    queryClient,
+    setUserTouchedSelection,
+  ]);
+
   const { data: backendsSetting } = useBackendsSetting();
   // Defaults for any backend the user picks by hand come from the resolver
   // (active profile / project policy), never from the legacy per-backend
@@ -786,10 +852,32 @@ export function AddStepDialog({
           (includeReviewComments && openReviewComments.length > 0) ||
           files.length > 0;
     if (!canSubmit) return;
+    // A `cmd+j` just before submit: the seeded state still holds the previous
+    // profile's model, so wait for the switch and read the re-resolved model.
+    let selection = { backend, model, thinkingEffort: normalizedThinkingEffort };
+    if (pendingActivationsRef.current > 0) {
+      while (pendingActivationsRef.current > 0) {
+        await activationQueueRef.current;
+      }
+      const resolved = queryClient.getQueryData<ResolvedModel>([...RESOLVED_MODEL_QUERY_KEY, 'agent', projectId ?? null, null]);
+      if (resolved && !userTouchedSelectionRef.current) {
+        selection = {
+          backend: resolved.backend,
+          model: resolved.model,
+          thinkingEffort: normalizeThinkingEffortForModel({
+            backend: resolved.backend,
+            model: resolved.model,
+            effort: resolved.thinkingEffort,
+            capabilities: getModelThinkingCapabilities(
+              resolved.model,
+              dynamicModels,
+            ),
+          }),
+        };
+      }
+    }
     const submitSelection = await resolveRateLimitSwapSelection({
-      backend,
-      model,
-      thinkingEffort: normalizedThinkingEffort,
+      ...selection,
       enabled: submitPresetType !== 'review-changes',
     });
 
@@ -864,6 +952,9 @@ export function AddStepDialog({
     openReviewComments,
     reviewPromptParts,
     clearDraft,
+    projectId,
+    queryClient,
+    dynamicModels,
   ]);
 
   const handleEnterKey = useCallback(
@@ -902,6 +993,12 @@ export function AddStepDialog({
         handler: () => {
           setAutoStart((prev) => !prev);
         },
+      },
+      isOpen && {
+        label: 'Cycle Model Profile',
+        section: 'Model profiles',
+        shortcut: 'cmd+j',
+        handler: cycleProfile,
       },
     ],
     { layer },
@@ -1105,6 +1202,7 @@ export function AddStepDialog({
             <ModelProfileSwitcher
               projectId={projectId}
               side="top"
+              shortcutHint="cmd+j"
               // A profile pick supersedes an earlier "Override this step
               // only…" pick, so the seed effect is re-armed. Without this the
               // trigger showed the new profile while the step still submitted
@@ -1121,7 +1219,6 @@ export function AddStepDialog({
               model={model}
               selectedPresetId={backendModelPresetId}
               enabledBackends={enabledBackends}
-              backendShortcut="cmd+j"
               modelShortcut="cmd+l"
               side="top"
               layer={layer}

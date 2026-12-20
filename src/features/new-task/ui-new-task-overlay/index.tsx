@@ -2263,6 +2263,7 @@ export function NewTaskOverlay({
                   <ModelProfileSwitcher
                     projectId={selectedProjectId}
                     side="top"
+                    shortcutHint="cmd+j"
                     onProfileSelected={selectProfile}
                     overrideContent={
                       <div className="flex flex-wrap items-center gap-2">
