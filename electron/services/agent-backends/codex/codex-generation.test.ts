@@ -97,6 +97,8 @@ it('keeps shell disabled unless the caller opts into read-only shell', async () 
     outputSchema: { type: 'object' }, abortController: new AbortController(),
   })).resolves.toEqual({ summary: 'Done' });
   const args = execFileMock.mock.calls[0][1];
+  expect(args).not.toContain('tools.view_image=false');
+  expect(args[args.indexOf('view_image') - 1]).toBe('--disable');
   for (const feature of ['shell_tool', 'unified_exec', 'shell_snapshot', 'code_mode', 'code_mode_host']) {
     expect(args).toContain(feature);
   }
@@ -112,6 +114,8 @@ it('grants read-only shell scoped to the caller cwd, with no inherited env', asy
     abortController: new AbortController(),
   })).resolves.toEqual({ summary: 'Done' });
   const args = execFileMock.mock.calls[0][1];
+  expect(args).not.toContain('tools.view_image=false');
+  expect(args[args.indexOf('view_image') - 1]).toBe('--disable');
   // Shell is the only capability re-enabled — including the code-mode host the
   // shell tool is routed through, otherwise every call fails closed.
   for (const feature of ['shell_tool', 'unified_exec', 'shell_snapshot', 'code_mode', 'code_mode_host']) {

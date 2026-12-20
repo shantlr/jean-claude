@@ -125,7 +125,6 @@ export async function generateCodexWithoutTools({
       '-c', 'apps._default.enabled=false',
       '-c', 'project_doc_max_bytes=0',
       '-c', 'features.skip_host_skill_discovery=true',
-      '-c', 'tools.view_image=false',
       ...(allowReadOnlyShell
         ? DISABLED_FEATURES.filter(
             (feature) => !SHELL_FEATURES.includes(feature),
