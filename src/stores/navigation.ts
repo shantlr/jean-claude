@@ -225,6 +225,9 @@ const MAX_PROJECT_TERMINAL_PANE_WIDTH = 1200;
 const DEFAULT_TOOL_DIFF_PREVIEW_PANE_WIDTH = 520;
 const MIN_TOOL_DIFF_PREVIEW_PANE_WIDTH = 360;
 const MAX_TOOL_DIFF_PREVIEW_PANE_WIDTH = 1400;
+const DEFAULT_FILE_PREVIEW_PANE_WIDTH = 520;
+const MIN_FILE_PREVIEW_PANE_WIDTH = 320;
+const MAX_FILE_PREVIEW_PANE_WIDTH = 1400;
 
 // Constants for the project panel's commit diff pane width
 const DEFAULT_COMMIT_DIFF_PANE_WIDTH = 460;
@@ -309,6 +312,9 @@ interface NavigationState {
   // App-level: tool diff preview pane width (global setting)
   toolDiffPreviewPaneWidth: number;
 
+  // App-level: task file preview pane width (global setting)
+  filePreviewPaneWidth: number;
+
   // App-level: project panel commit diff pane width (global setting)
   commitDiffPaneWidth: number;
 
@@ -370,6 +376,7 @@ interface NavigationState {
   setMobileDevPaneWidth: (width: number) => void;
   setProjectTerminalPaneWidth: (width: number) => void;
   setToolDiffPreviewPaneWidth: (width: number) => void;
+  setFilePreviewPaneWidth: (width: number) => void;
   setCommitDiffPaneWidth: (width: number) => void;
   setTasksRailWidth: (width: number) => void;
   setMobilePreviewPaneWidth: (width: number) => void;
@@ -446,6 +453,7 @@ const useStore = create<NavigationState>()(
       mobileDevPaneWidth: DEFAULT_MOBILE_DEV_PANE_WIDTH,
       projectTerminalPaneWidth: DEFAULT_PROJECT_TERMINAL_PANE_WIDTH,
       toolDiffPreviewPaneWidth: DEFAULT_TOOL_DIFF_PREVIEW_PANE_WIDTH,
+      filePreviewPaneWidth: DEFAULT_FILE_PREVIEW_PANE_WIDTH,
       commitDiffPaneWidth: DEFAULT_COMMIT_DIFF_PANE_WIDTH,
       tasksRailWidth: DEFAULT_TASKS_RAIL_WIDTH,
       mobilePreviewPaneWidth: DEFAULT_MOBILE_PREVIEW_PANE_WIDTH,
@@ -525,6 +533,14 @@ const useStore = create<NavigationState>()(
           toolDiffPreviewPaneWidth: Math.min(
             Math.max(MIN_TOOL_DIFF_PREVIEW_PANE_WIDTH, width),
             MAX_TOOL_DIFF_PREVIEW_PANE_WIDTH,
+          ),
+        }),
+
+      setFilePreviewPaneWidth: (width) =>
+        set({
+          filePreviewPaneWidth: Math.min(
+            Math.max(MIN_FILE_PREVIEW_PANE_WIDTH, width),
+            MAX_FILE_PREVIEW_PANE_WIDTH,
           ),
         }),
 
@@ -1791,6 +1807,18 @@ export function useToolDiffPreviewPaneWidth() {
     setWidth,
     minWidth: MIN_TOOL_DIFF_PREVIEW_PANE_WIDTH,
     maxWidth: MAX_TOOL_DIFF_PREVIEW_PANE_WIDTH,
+  };
+}
+
+// Hook for the task file preview pane width
+export function useFilePreviewPaneWidth() {
+  const width = useStore((state) => state.filePreviewPaneWidth);
+  const setWidth = useStore((state) => state.setFilePreviewPaneWidth);
+  return {
+    width,
+    setWidth,
+    minWidth: MIN_FILE_PREVIEW_PANE_WIDTH,
+    maxWidth: MAX_FILE_PREVIEW_PANE_WIDTH,
   };
 }
 
