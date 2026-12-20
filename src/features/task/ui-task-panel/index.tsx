@@ -2184,7 +2184,11 @@ export function TaskPanel({ taskId }: { taskId: string }) {
               title: `Starting "${step.name}"`,
               taskId,
               projectId: task?.projectId ?? projectId ?? null,
-              details: { stepId: step.id, stepName: step.name },
+              details: {
+                stepId: step.id,
+                stepName: step.name,
+                prompt: data.promptTemplate,
+              },
             });
             stepStartJobIdsRef.current.set(step.id, jobId);
           }
@@ -2237,7 +2241,11 @@ export function TaskPanel({ taskId }: { taskId: string }) {
         title: `Starting "${activeStep.name}"`,
         taskId,
         projectId: task?.projectId ?? projectId ?? null,
-        details: { stepId: activeStep.id, stepName: activeStep.name },
+        details: {
+          stepId: activeStep.id,
+          stepName: activeStep.name,
+          prompt: activeStep.promptTemplate,
+        },
       });
       stepStartJobIdsRef.current.set(activeStepId, jobId);
     }

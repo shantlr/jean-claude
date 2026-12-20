@@ -116,6 +116,8 @@ export type BackgroundJob =
       details: {
         stepId?: string;
         stepName: string;
+        /** Prompt the user wrote for the step, so it can be copied back. */
+        prompt?: string | null;
       };
     })
   | (BackgroundJobBase & {
@@ -278,6 +280,8 @@ type NewBackgroundJobInput =
       details: {
         stepId?: string;
         stepName: string;
+        /** Prompt the user wrote for the step, so it can be copied back. */
+        prompt?: string | null;
       };
     }
   | {
@@ -702,6 +706,20 @@ export const useBackgroundJobsStore = create<BackgroundJobsState>()(
     },
   ),
 );
+
+/**
+ * Prompt the user typed for a job, if it is one that carries a prompt
+ * (task creation, step start). Used by the "copy prompt" actions.
+ */
+export function getJobCopyablePrompt(job: BackgroundJob): string | null {
+  const prompt =
+    job.type === 'task-creation'
+      ? job.details.creationInput.prompt
+      : job.type === 'step-start'
+        ? job.details.prompt
+        : null;
+  return prompt?.trim() ? prompt : null;
+}
 
 /** Human-readable label for a background job type. */
 export function bgJobLabel(type: BackgroundJobType): string {

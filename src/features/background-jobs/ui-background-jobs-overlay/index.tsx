@@ -10,6 +10,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import {
   type BackgroundJob,
+  getJobCopyablePrompt,
   getRunningJobsCount,
   useBackgroundJobsStore,
 } from '@/stores/background-jobs';
@@ -104,9 +105,8 @@ export function BackgroundJobsOverlay({ onClose }: { onClose: () => void }) {
                     key={job.id}
                     job={job}
                     onCopyPrompt={async (targetJob) => {
-                      if (targetJob.type !== 'task-creation') return;
-                      const prompt = targetJob.details.creationInput.prompt;
-                      if (!prompt.trim()) return;
+                      const prompt = getJobCopyablePrompt(targetJob);
+                      if (!prompt) return;
 
                       try {
                         await navigator.clipboard.writeText(prompt);
@@ -254,8 +254,7 @@ function JobRow({
             </p>
           )}
           <div className="mt-2 flex items-center gap-2">
-            {job.type === 'task-creation' &&
-              job.details.creationInput.prompt.trim() && (
+            {getJobCopyablePrompt(job) && (
                 <Button
                   variant="secondary"
                   size="sm"

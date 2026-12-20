@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
   bgJobLabel,
+  getJobCopyablePrompt,
   useBackgroundJobsStore,
 } from './background-jobs';
 
@@ -119,5 +120,31 @@ describe('task creation preparation', () => {
         creationInput: { prompt: 'Initial work item prompt\n<attached_files />' },
       },
     });
+  });
+});
+
+describe('getJobCopyablePrompt', () => {
+  beforeEach(() => {
+    useBackgroundJobsStore.setState({ jobs: [] });
+  });
+
+  const addStepStart = (prompt?: string | null) => {
+    const id = useBackgroundJobsStore.getState().addRunningJob({
+      type: 'step-start',
+      title: 'Starting "step"',
+      details: { stepId: 'step-1', stepName: 'step', prompt },
+    });
+    return useBackgroundJobsStore.getState().jobs.find((j) => j.id === id)!;
+  };
+
+  it('returns the prompt of a step-start job', () => {
+    expect(getJobCopyablePrompt(addStepStart('improve playbook'))).toBe(
+      'improve playbook',
+    );
+  });
+
+  it('returns null for step-start jobs without a prompt (legacy/blank)', () => {
+    expect(getJobCopyablePrompt(addStepStart())).toBeNull();
+    expect(getJobCopyablePrompt(addStepStart('   '))).toBeNull();
   });
 });

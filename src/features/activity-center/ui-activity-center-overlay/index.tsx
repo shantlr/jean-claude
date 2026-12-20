@@ -30,6 +30,7 @@ import { useQueryClient } from '@tanstack/react-query';
 
 import {
   type BackgroundJob,
+  getJobCopyablePrompt,
   useBackgroundJobsStore,
 } from '@/stores/background-jobs';
 import {
@@ -203,6 +204,7 @@ function JobRow({
   onCopyPrompt: (prompt: string) => void;
 }) {
   const isTaskCreation = job.type === 'task-creation';
+  const copyablePrompt = getJobCopyablePrompt(job);
 
   return (
     <div
@@ -232,6 +234,12 @@ function JobRow({
               {job.details.promptPreview}
             </p>
           )}
+
+        {job.type === 'step-start' && job.details.prompt?.trim() && (
+          <p className="text-ink-3 mt-0.5 truncate text-[11px] italic">
+            {job.details.prompt.slice(0, 120)}
+          </p>
+        )}
 
         {job.type === 'logo-generation' && job.details.customPrompt && (
           <p className="text-ink-3 mt-0.5 truncate text-[11px] italic">
@@ -270,10 +278,10 @@ function JobRow({
               </button>
             )}
 
-          {isTaskCreation && job.details.creationInput.prompt.trim() && (
+          {copyablePrompt && (
             <button
               type="button"
-              onClick={() => onCopyPrompt(job.details.creationInput.prompt)}
+              onClick={() => onCopyPrompt(copyablePrompt)}
               className="text-ink-3 hover:text-ink-1 flex items-center gap-0.5 text-[11px]"
             >
               <Copy className="h-3 w-3" />
