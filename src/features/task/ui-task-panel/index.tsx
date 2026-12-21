@@ -3451,7 +3451,7 @@ export function TaskPanel({ taskId }: { taskId: string }) {
         {rightPane?.type === 'filePreview' && (
           <FilePreviewPane
             filePath={rightPane.filePath}
-            projectPath={project.path}
+            projectPath={taskRootPath}
             lineStart={rightPane.lineStart}
             lineEnd={rightPane.lineEnd}
             onClose={closeRightPane}
