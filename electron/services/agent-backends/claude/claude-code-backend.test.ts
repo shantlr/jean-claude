@@ -2049,6 +2049,32 @@ describe('ClaudeCodeBackend directory access', () => {
       fs.rmSync(temporaryDirectory, { recursive: true, force: true });
     }
   });
+
+  // Regression: 'xhigh' was dropped before reaching the SDK, so picking it ran
+  // the model at its default effort instead.
+  it.each(['low', 'medium', 'high', 'xhigh', 'max'] as const)(
+    'passes thinking effort %s through to the SDK',
+    async (thinkingEffort) => {
+      queryMock.mockImplementation(() => createQuery());
+      const backend = makeBackend();
+      try {
+        await backend.start(
+          {
+            type: 'claude-code',
+            cwd: '/worktree',
+            interactionMode: 'ask',
+            thinkingEffort,
+          },
+          [{ type: 'text', text: 'Go' }],
+        );
+        await vi.waitFor(() => expect(queryMock).toHaveBeenCalled());
+
+        expect(queryMock.mock.calls[0][0].options.effort).toBe(thinkingEffort);
+      } finally {
+        await backend.dispose();
+      }
+    },
+  );
 });
 
 /**

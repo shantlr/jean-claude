@@ -71,8 +71,10 @@ describe('estimateAiUsageCost', () => {
   });
 });
 
-describe('Claude 5.5 / 5.2 / 5.1 generation pricing', () => {
+describe('Claude 5.6 / 5.5 / 5.2 / 5.1 generation pricing', () => {
   it.each([
+    ['claude-opus-5-6', 4, 20, 0.2, 5],
+    ['claude-sonnet-5-6', 2, 10, 0.1, 2.5],
     ['claude-opus-5-5', 4, 20, 0.2, 5],
     ['claude-sonnet-5-5', 2, 10, 0.1, 2.5],
     ['claude-fable-5-2', 8, 40, 0.2, 10],
@@ -99,6 +101,8 @@ describe('Claude 5.5 / 5.2 / 5.1 generation pricing', () => {
   // so a generic-before-specific fallback silently prices them as the older,
   // differently-priced model instead of flagging them as unknown.
   it.each([
+    ['claude-opus-5-6', 'claude-opus-5', 4, 5],
+    ['claude-sonnet-5-6', 'claude-sonnet-5', 2, 2],
     ['claude-opus-5-5', 'claude-opus-5', 4, 5],
     ['claude-fable-5-2', 'claude-fable-5', 8, 10],
     ['claude-fable-5-1', 'claude-fable-5', 10, 10],
@@ -124,6 +128,17 @@ describe('Claude 5.5 / 5.2 / 5.1 generation pricing', () => {
     'claude-opus-5.5',
     'CLAUDE-OPUS-5-5',
   ])('resolves the Opus 5.5 rate for the id variant %s', (model) => {
+    expect(
+      estimateAiUsageCost({ model, usage: { inputTokens: 1_000_000 } }),
+    ).toEqual({ estimatedCostUsd: 4, pricingStatus: 'priced' });
+  });
+
+  it.each([
+    'claude-opus-5-6-20261221',
+    'anthropic/claude-opus-5-6',
+    'claude-opus-5.6',
+    'CLAUDE-OPUS-5-6',
+  ])('resolves the Opus 5.6 rate for the id variant %s', (model) => {
     expect(
       estimateAiUsageCost({ model, usage: { inputTokens: 1_000_000 } }),
     ).toEqual({ estimatedCostUsd: 4, pricingStatus: 'priced' });

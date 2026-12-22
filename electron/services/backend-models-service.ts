@@ -48,7 +48,7 @@ const CLAUDE_CODE_MODELS: BackendModel[] = [
     id: 'opus',
     label: 'Opus',
     supportsThinking: true,
-    thinkingEfforts: ['low', 'medium', 'high', 'max'],
+    thinkingEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   },
   {
     id: 'sonnet',

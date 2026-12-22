@@ -3,7 +3,7 @@ import type {
   AiUsageTokenInput,
 } from '@shared/ai-usage-types';
 
-export const AI_USAGE_PRICING_VERSION = '2026-12-14';
+export const AI_USAGE_PRICING_VERSION = '2026-12-22';
 
 type ModelPricing = {
   input: number;
@@ -69,6 +69,8 @@ const PRICING_BY_MODEL: Record<string, ModelPricing> = {
   'claude-fable-5': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
   'claude-mythos-5': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
   // Sonnet 5.5 cache hits are 0.05x base input (not 0.1x).
+  'claude-sonnet-5-6': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  'claude-sonnet-5.6': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   'claude-sonnet-5.5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   // Sonnet 5's $2/$10 launch pricing became the standard price; the increase to
@@ -116,8 +118,10 @@ const PRICING_BY_MODEL: Record<string, ModelPricing> = {
     cacheRead: 0.3,
     cacheWrite: 3.75,
   },
-  // Opus 5.5 is cheaper than Opus 5, and its cache hits are 0.05x base input
+  // Opus 5.6 / 5.5 are cheaper than Opus 5, and its cache hits are 0.05x base input
   // (not the usual 0.1x). Keep these before any 'opus-5' substring fallback.
+  'claude-opus-5-6': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  'claude-opus-5.6': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-opus-5.5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-opus-5': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
@@ -261,7 +265,7 @@ function getPricingForModel(model: string): ModelPricing | undefined {
   return (
     PRICING_BY_MODEL[normalized] ??
     PRICING_BY_MODEL[providerModel] ??
-    // NOTE: ordering is load-bearing. A '*-5-5' / '*-5-2' / '*-5-1' id contains
+    // NOTE: ordering is load-bearing. A '*-5-6' / '*-5-5' / '*-5-2' / '*-5-1' id contains
     // the '*-5' substring, so the more specific branch must come first or the
     // newer model is silently priced as its predecessor.
     (normalized.includes('fable-5-2') || normalized.includes('fable-5.2')
@@ -282,11 +286,17 @@ function getPricingForModel(model: string): ModelPricing | undefined {
     (normalized.includes('mythos-5')
       ? PRICING_BY_MODEL['claude-mythos-5']
       : undefined) ??
+    (normalized.includes('opus-5-6') || normalized.includes('opus-5.6')
+      ? PRICING_BY_MODEL['claude-opus-5-6']
+      : undefined) ??
     (normalized.includes('opus-5-5') || normalized.includes('opus-5.5')
       ? PRICING_BY_MODEL['claude-opus-5-5']
       : undefined) ??
     (normalized.includes('opus-5')
       ? PRICING_BY_MODEL['claude-opus-5']
+      : undefined) ??
+    (normalized.includes('sonnet-5-6') || normalized.includes('sonnet-5.6')
+      ? PRICING_BY_MODEL['claude-sonnet-5-6']
       : undefined) ??
     (normalized.includes('sonnet-5-5') || normalized.includes('sonnet-5.5')
       ? PRICING_BY_MODEL['claude-sonnet-5-5']

@@ -850,6 +850,7 @@ export class ClaudeCodeBackend implements AgentBackend {
       config.thinkingEffort === 'low' ||
       config.thinkingEffort === 'medium' ||
       config.thinkingEffort === 'high' ||
+      config.thinkingEffort === 'xhigh' ||
       config.thinkingEffort === 'max'
     ) {
       queryOptions.effort = config.thinkingEffort;
