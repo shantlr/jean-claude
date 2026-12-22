@@ -42,6 +42,7 @@ import type {
 import type { AgentMemoryPromptCapture } from '@shared/agent-memory-types';
 import type { ContextMenuItem } from './ui-message-context-menu';
 import type { InteractionMode } from '@shared/types';
+import { LocalPathRootProvider } from '@/common/context/local-path-root';
 import { PermissionBar } from '../ui-permission-bar';
 import { processMessageStream } from './message-merger';
 import { PromptGroupEntry } from './ui-prompt-group-entry';
@@ -570,6 +571,7 @@ export const MessageStream = memo(function MessageStream({
   }
 
   return (
+    <LocalPathRootProvider value={rootPath ?? null}>
     <div className="flex h-full min-h-0">
       <PromptSidebar
         scrollContainerRef={scrollContainerRef}
@@ -762,5 +764,6 @@ export const MessageStream = memo(function MessageStream({
         </div>
       </div>
     </div>
+    </LocalPathRootProvider>
   );
 });

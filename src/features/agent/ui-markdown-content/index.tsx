@@ -40,6 +40,7 @@ import { isGifBlobPreviewUrl } from '@/lib/blob-preview-url';
 import { MermaidDiagram } from '@/features/common/ui-mermaid-diagram';
 import { Modal } from '@/common/ui/modal';
 import { ModalArbitrationScope } from '@/common/context/modal-arbitration';
+import { useLocalPathRoot } from '@/common/context/local-path-root';
 import { Tooltip } from '@/common/ui/tooltip';
 
 import {
@@ -1731,7 +1732,7 @@ export function MarkdownContent({
   extractedContent,
   renderMermaid = false,
   linkInlineUrls = false,
-  localPathRoot,
+  localPathRoot: localPathRootProp,
 }: {
   content: string;
   onFilePathClick?: (
@@ -1747,9 +1748,14 @@ export function MarkdownContent({
   extractedContent?: ExtractedMarkdownContent;
   renderMermaid?: boolean;
   linkInlineUrls?: boolean;
-  /** Root for resolving relative image paths (e.g. the task worktree). */
+  /**
+   * Root for resolving relative image/PDF paths. Defaults to the enclosing
+   * `LocalPathRootProvider` (the task worktree inside a message stream).
+   */
   localPathRoot?: string | null;
 }) {
+  const inheritedLocalPathRoot = useLocalPathRoot();
+  const localPathRoot = localPathRootProp ?? inheritedLocalPathRoot;
   const [selectedImage, setSelectedImage] = useState<{
     src: string;
     alt: string;

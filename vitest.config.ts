@@ -32,6 +32,7 @@ export default defineConfig({
       'src/features/agent/ui-markdown-content/**/*.test.ts',
       'src/features/agent/ui-markdown-content/**/*.test.tsx',
       'src/features/agent/ui-message-stream/**/*.test.ts',
+      'src/features/agent/ui-message-stream/**/*.test.tsx',
       'src/features/agent/ui-message-input/**/*.test.tsx',
       'src/features/agent/ui-permission-bar/**/*.test.tsx',
       'src/features/agent/ui-question-options/**/*.test.ts',
