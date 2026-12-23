@@ -98,6 +98,8 @@ export type ConfiguredAzureBoardProject = ConfiguredWorkItemProject;
 
 export type WorkItemWorkspaceSelection = {
   selectedWorkItemIds: string[];
+  /** Shown checked but excluded from the selection count (e.g. already linked). */
+  lockedWorkItemIds?: string[];
   onToggleSelect: (workItem: AzureDevOpsWorkItem) => void;
   onClearSelection?: () => void;
 };
@@ -410,6 +412,7 @@ export function WorkItemWorkspace({
   onSearchChange,
   defaultFilters,
   excludeWorkItemTypes = DEFAULT_WORKSPACE_EXCLUDE_WORK_ITEM_TYPES,
+  idSearchIgnoresFilters = false,
 }: {
   project: ConfiguredWorkItemProject;
   /** Scopes persisted filters, collapsed columns, split width and view mode. */
@@ -431,6 +434,11 @@ export function WorkItemWorkspace({
   /** Applied the first time this scope is used (e.g. default to the current iteration). */
   defaultFilters?: Partial<AzureBoardFilters>;
   excludeWorkItemTypes?: string[];
+  /**
+   * Searching a bare id finds the item whatever its iteration, type, assignee
+   * or tags, including types hidden by `excludeWorkItemTypes`.
+   */
+  idSearchIgnoresFilters?: boolean;
 }) {
   const queryClient = useQueryClient();
   const scopeKey = workItemWorkspaceScopeKey({ surface, projectId: project.id });
@@ -544,16 +552,24 @@ export function WorkItemWorkspace({
   const iterationsQuery = useIterations({ ...params, refetchOnMount: 'always' });
   const iterations = iterationsQuery.data ?? EMPTY_ITERATIONS;
   const hasUsableIterations = iterationsQuery.data !== undefined;
+  // `#123` is a UI convenience; the server matches a bare id against System.Id.
+  const exactSearchWorkItemId = getExactWorkItemIdSearch(debouncedSearchText);
+  const ignoreFilters = idSearchIgnoresFilters && exactSearchWorkItemId !== null;
+  const activeFilters = useMemo(
+    () =>
+      ignoreFilters
+        ? { ...DEFAULT_AZURE_BOARD_FILTERS, search: filters.search }
+        : filters,
+    [ignoreFilters, filters],
+  );
   const iterationFilter = resolveAzureBoardIterationFilter({
     iterations,
-    selectedIterations: filters.iterations,
+    selectedIterations: activeFilters.iterations,
     iterationsStatus:
       iterationsQuery.isError && hasUsableIterations
         ? 'success'
         : iterationsQuery.status,
   });
-  // `#123` is a UI convenience; the server matches a bare id against System.Id.
-  const exactSearchWorkItemId = getExactWorkItemIdSearch(debouncedSearchText);
   // Matched against the *undebounced* text too, so "type an id, hit enter"
   // resolves on the keystroke when the item is already loaded instead of
   // waiting 250ms plus a round-trip and acting on the previous highlight.
@@ -570,13 +586,15 @@ export function WorkItemWorkspace({
     enabled: shouldFetchItems,
     refetchOnMount: 'always',
     filters: {
-      ...baseFilters,
+      ...(ignoreFilters ? {} : baseFilters),
       // Must be `undefined`, not `''`: an empty string stays in the query key
       // and splits this from the identical unfiltered metadata query, running
       // the same unbounded project fetch twice.
       searchText: exactSearchWorkItemId ?? (debouncedSearchText.trim() || undefined),
       workItemTypes:
-        filters.workItemTypes.length > 0 ? filters.workItemTypes : undefined,
+        activeFilters.workItemTypes.length > 0
+          ? activeFilters.workItemTypes
+          : undefined,
       iterationPaths:
         iterationFilter.paths.length > 0 ? iterationFilter.paths : undefined,
     },
@@ -602,8 +620,14 @@ export function WorkItemWorkspace({
     iterationOptions,
     storyLinkedWorkItemIds,
   } = useMemo(
-    () => buildAzureBoardBaseModel({ metadataItems, items, iterations, filters }),
-    [metadataItems, items, iterations, filters],
+    () =>
+      buildAzureBoardBaseModel({
+        metadataItems,
+        items,
+        iterations,
+        filters: activeFilters,
+      }),
+    [metadataItems, items, iterations, activeFilters],
   );
   // The server already narrowed by `Contains`; this only RANKS what came back so
   // the closest title match leads. It does not re-widen the set, so a typo that
@@ -680,6 +704,14 @@ export function WorkItemWorkspace({
   );
   const selectedWorkItemIds =
     selection?.selectedWorkItemIds ?? EMPTY_SELECTED_WORK_ITEM_IDS;
+  const lockedWorkItemIds = selection?.lockedWorkItemIds;
+  const checkedWorkItemIds = useMemo(
+    () =>
+      lockedWorkItemIds?.length
+        ? [...lockedWorkItemIds, ...selectedWorkItemIds]
+        : selectedWorkItemIds,
+    [lockedWorkItemIds, selectedWorkItemIds],
+  );
   const onToggleSelect = selection?.onToggleSelect;
   const handleBoardHighlight = useCallback((item: AzureDevOpsWorkItem) => {
     setBugsForWorkItemId(null);
@@ -1021,7 +1053,7 @@ export function WorkItemWorkspace({
                       workItems={rankedVisibleItems}
                       highlightedWorkItemId={resolvedHighlightWorkItemId}
                       exactMatchWorkItemId={exactMatchWorkItemId}
-                      selectedWorkItemIds={selectedWorkItemIds}
+                      selectedWorkItemIds={checkedWorkItemIds}
                       providerId={params.providerId}
                       search={filters.search}
                       showSelection={onToggleSelect !== undefined}
@@ -1035,7 +1067,7 @@ export function WorkItemWorkspace({
                     boardColumns={columns}
                     highlightedWorkItemId={resolvedHighlightWorkItemId}
                     exactMatchWorkItemId={exactMatchWorkItemId}
-                    selectedWorkItemIds={selectedWorkItemIds}
+                    selectedWorkItemIds={checkedWorkItemIds}
                     providerId={params.providerId}
                     search={filters.search}
                     currentIterationPath={currentIterationPath}

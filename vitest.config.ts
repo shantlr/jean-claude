@@ -29,6 +29,8 @@ export default defineConfig({
       'src/cache/**/*.test.ts',
       'src/features/agent/ui-diff-view/**/*.test.ts',
       'src/features/agent/ui-diff-view/**/*.test.tsx',
+      'src/features/agent/ui-file-preview-pane/**/*.test.ts',
+      'src/features/agent/ui-file-preview-pane/**/*.test.tsx',
       'src/features/agent/ui-markdown-content/**/*.test.ts',
       'src/features/agent/ui-markdown-content/**/*.test.tsx',
       'src/features/agent/ui-message-stream/**/*.test.ts',

@@ -99,13 +99,13 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `down` | — | Navigate Project Options Down | `src/features/project/ui-project-overlay/index.tsx:285` |
 | `down` | — | Select Next Command | `src/features/run-commands/ui-running-commands-overlay/index.tsx:799` |
 | `down` | work-item-board-nav | Navigate Down | `src/features/work-item/ui-work-item-board/index.tsx:223` |
-| `down` | work-item-list-nav | Navigate Down | `src/features/work-item/ui-work-item-list/index.tsx:165` |
+| `down` | work-item-list-nav | Navigate Down | `src/features/work-item/ui-work-item-list/index.tsx:166` |
 | `enter` | question-options | Activate Question Option | `src/features/agent/ui-question-options/index.tsx:1121` |
 | `enter` | — | Execute Selected Command | `src/features/command-palette/ui-command-palette-overlay/index.tsx:96` |
 | `enter` | — | Toggle Work Item Selection | `src/features/new-task/ui-new-task-overlay/index.tsx:2062` |
 | `enter` | — | Open Todo Actions | `src/features/project/ui-backlog-overlay/index.tsx:469` |
 | `enter` | — | Select Highlighted Project Option | `src/features/project/ui-project-overlay/index.tsx:309` |
-| `escape` | — | Close Background Jobs Overlay | `src/features/background-jobs/ui-background-jobs-overlay/index.tsx:53` |
+| `escape` | — | Close Background Jobs Overlay | `src/features/background-jobs/ui-background-jobs-overlay/index.tsx:54` |
 | `escape` | — | Close Command Palette | `src/features/command-palette/ui-command-palette-overlay/index.tsx:88` |
 | `escape` | — | Close Mobile Preview | `src/features/mobile-preview/ui-mobile-preview-workspace/index.tsx:164` |
 | `escape` | — | Close or Go Back | `src/features/new-task/ui-new-task-overlay/index.tsx:1992` |
@@ -115,6 +115,7 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `escape` | — | Close Mobile Dev / Command Logs | `src/features/project/ui-project-panel/index.tsx:480` |
 | `escape` | — | Close Terminal | `src/features/project/ui-project-panel/index.tsx:532` |
 | `escape` | — | Back to Task | `src/features/project/ui-project-panel/index.tsx:551` |
+| `escape` | — | Close Link Work Items | `src/features/pull-request/ui-pr-link-work-items-modal/index.tsx:135` |
 | `escape` | — | Close Resources Overlay | `src/features/resources/ui-resources-overlay/index.tsx:460` |
 | `escape` | — | Close Running Commands Overlay | `src/features/run-commands/ui-running-commands-overlay/index.tsx:766` |
 | `escape` | — | Close Usage Overlay | `src/features/usage/ui-usage-overlay/index.tsx:835` |
@@ -125,22 +126,22 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `left` | question-options | Select Previous Question Option | `src/features/agent/ui-question-options/index.tsx:1107` |
 | `left` | — | Navigate Project Options Left | `src/features/project/ui-project-overlay/index.tsx:293` |
 | `left` | work-item-board-nav | Navigate Left | `src/features/work-item/ui-work-item-board/index.tsx:229` |
-| `left` | work-item-list-nav | Navigate Left | `src/features/work-item/ui-work-item-list/index.tsx:171` |
+| `left` | work-item-list-nav | Navigate Left | `src/features/work-item/ui-work-item-list/index.tsx:172` |
 | `right` | question-options | Select Next Question Option | `src/features/agent/ui-question-options/index.tsx:1114` |
 | `right` | — | Navigate Project Options Right | `src/features/project/ui-project-overlay/index.tsx:301` |
-| `right` | work-item-board-nav | Navigate Right | `src/features/work-item/ui-work-item-board/index.tsx:235` |
-| `right` | work-item-list-nav | Navigate Right | `src/features/work-item/ui-work-item-list/index.tsx:177` |
+| `right` | work-item-board-nav | Navigate Right | `src/features/work-item/ui-work-item-board/index.tsx:238` |
+| `right` | work-item-list-nav | Navigate Right | `src/features/work-item/ui-work-item-list/index.tsx:181` |
 | `up` | question-options | Select Previous Question Option | `src/features/agent/ui-question-options/index.tsx:1107` |
 | `up` | — | Select Previous Command | `src/features/command-palette/ui-command-palette-overlay/index.tsx:105` |
 | `up` | — | Navigate Project Options Up | `src/features/project/ui-project-overlay/index.tsx:277` |
 | `up` | — | Select Previous Command | `src/features/run-commands/ui-running-commands-overlay/index.tsx:791` |
 | `up` | work-item-board-nav | Navigate Up | `src/features/work-item/ui-work-item-board/index.tsx:217` |
-| `up` | work-item-list-nav | Navigate Up | `src/features/work-item/ui-work-item-list/index.tsx:159` |
+| `up` | work-item-list-nav | Navigate Up | `src/features/work-item/ui-work-item-list/index.tsx:160` |
 | `v` | — | Mark file reviewed | `src/features/agent/ui-worktree-review-view/index.tsx:620` |
 | `cmd+,` | — | Settings | `src/routes/__root.tsx:134` |
 | `cmd+;` | — | Calendar | `src/routes/__root.tsx:260` |
 | `cmd+.` | — | Cycle Model Profile | `src/common/hooks/use-commands/model-profile-commands.ts:52` |
-| `cmd+/` | task-panel | — | `src/features/task/ui-task-panel/index.tsx:2448` |
+| `cmd+/` | task-panel | — | `src/features/task/ui-task-panel/index.tsx:2456` |
 | `cmd+\\` | header-menu-trigger | Toggle Menu | `src/layout/ui-header/index.tsx:509` |
 | `cmd+1` | feed-list-navigation | Go to Feed Item 1 | `src/features/feed/ui-feed-list/index.tsx:1471` |
 | `cmd+2` | feed-list-navigation | Go to Feed Item 2 | `src/features/feed/ui-feed-list/index.tsx:1477` |
@@ -156,12 +157,12 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `cmd+backspace` | — | Confirm Delete Command | `src/features/project/ui-run-commands-config/delete-command-dialog.tsx:30` |
 | `cmd+backspace` | — | Stop Selected Command | `src/features/run-commands/ui-running-commands-overlay/index.tsx:779` |
 | `cmd+backspace` | — | Confirm Delete | `src/features/task/ui-task-panel/delete-task-dialog.tsx:50` |
-| `cmd+d` | task-panel | — | `src/features/task/ui-task-panel/index.tsx:2415` |
+| `cmd+d` | task-panel | — | `src/features/task/ui-task-panel/index.tsx:2423` |
 | `cmd+down` | — | Select Last Command | `src/features/command-palette/ui-command-palette-overlay/index.tsx:129` |
 | `cmd+down` | feed-list-navigation | Go to Next Feed Item | `src/features/feed/ui-feed-list/index.tsx:1531` |
 | `cmd+down` | — | Navigate to Next Project Grid Item | `src/features/new-task/ui-new-task-overlay/index.tsx:2054` |
 | `cmd+e` | — | Toggle File Explorer | `src/features/new-task/ui-new-task-overlay/index.tsx:2013` |
-| `cmd+e` | task-panel | Open Review Files | `src/features/task/ui-task-panel/index.tsx:2338` |
+| `cmd+e` | task-panel | Open Review Files | `src/features/task/ui-task-panel/index.tsx:2346` |
 | `cmd+enter` | question-options | Submit Question Answers | `src/features/agent/ui-question-options/index.tsx:1128` |
 | `cmd+enter` | — | Commit | `src/features/agent/ui-worktree-actions/commit-modal.tsx:89` |
 | `cmd+enter` | — | Merge | `src/features/agent/ui-worktree-actions/merge-confirm-dialog.tsx:189` |
@@ -169,11 +170,12 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `cmd+enter` | — | Next / Submit | `src/features/new-task/ui-new-task-overlay/index.tsx:2026` |
 | `cmd+enter` | — | — | `src/features/project/ui-backlog-overlay/index.tsx:508` |
 | `cmd+enter` | — | Confirm Delete Command | `src/features/project/ui-run-commands-config/delete-command-dialog.tsx:30` |
+| `cmd+enter` | — | Link Selected Work Items | `src/features/pull-request/ui-pr-link-work-items-modal/index.tsx:146` |
 | `cmd+enter` | — | Confirm Change Worktree Path | `src/features/task/ui-task-panel/change-worktree-path-dialog.tsx:49` |
 | `cmd+enter` | — | Confirm Complete | `src/features/task/ui-task-panel/complete-task-dialog.tsx:48` |
 | `cmd+enter` | — | Confirm Delete | `src/features/task/ui-task-panel/delete-task-dialog.tsx:50` |
 | `cmd+enter` | work-items-editor | Save Work Items | `src/features/task/ui-task-panel/index.tsx:1537` |
-| `cmd+enter` | pr-creation-form | Submit PR | `src/features/task/ui-task-pr-view/pr-creation-form.tsx:925` |
+| `cmd+enter` | pr-creation-form | Submit PR | `src/features/task/ui-task-pr-view/pr-creation-form.tsx:932` |
 | `cmd+f` | — | Search Commits | `src/features/project/ui-project-panel/index.tsx:448` |
 | `cmd+i` | — | — | `src/features/new-task/ui-new-task-overlay/index.tsx:2253` |
 | `cmd+i` | — | — | `src/features/task/ui-task-panel/add-step-dialog.tsx:1196` |
@@ -184,10 +186,10 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `cmd+k` | project-terminal | Clear Project Terminal | `src/features/project/ui-project-terminal/index.tsx:51` |
 | `cmd+k` | — | Clear Selected Command Logs | `src/features/run-commands/ui-running-commands-overlay/index.tsx:785` |
 | `cmd+l` | — | Toggle Mobile Dev / Command Logs | `src/features/project/ui-project-panel/index.tsx:509` |
-| `cmd+l` | task-panel | Toggle Mobile Dev / Command Logs | `src/features/task/ui-task-panel/index.tsx:2393` |
+| `cmd+l` | task-panel | Toggle Mobile Dev / Command Logs | `src/features/task/ui-task-panel/index.tsx:2401` |
 | `cmd+left` | — | Navigate to Previous Project Tab | `src/features/new-task/ui-new-task-overlay/index.tsx:2040` |
 | `cmd+m` | — | Toggle Input Mode | `src/features/new-task/ui-new-task-overlay/index.tsx:2069` |
-| `cmd+m` | task-panel | Task Menu | `src/features/task/ui-task-panel/index.tsx:2322` |
+| `cmd+m` | task-panel | Task Menu | `src/features/task/ui-task-panel/index.tsx:2330` |
 | `cmd+n` | — | Close New Task Overlay | `src/features/new-task/ui-new-task-overlay/index.tsx:1985` |
 | `cmd+n` | — | New Task | `src/routes/__root.tsx:173` |
 | `cmd+o` | — | Open Project Overlay | `src/routes/__root.tsx:194` |
@@ -197,11 +199,11 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `cmd+right` | — | Navigate to Next Project Tab | `src/features/new-task/ui-new-task-overlay/index.tsx:2033` |
 | `cmd+t` | — | — | `src/features/task/ui-task-panel/add-step-dialog.tsx:1026` |
 | `cmd+u` | — | Run Command | `src/features/project/ui-project-panel/index.tsx:502` |
-| `cmd+u` | task-panel | Run Command | `src/features/task/ui-task-panel/index.tsx:2330` |
+| `cmd+u` | task-panel | Run Command | `src/features/task/ui-task-panel/index.tsx:2338` |
 | `cmd+up` | — | Select First Command | `src/features/command-palette/ui-command-palette-overlay/index.tsx:121` |
 | `cmd+up` | feed-list-navigation | Go to Previous Feed Item | `src/features/feed/ui-feed-list/index.tsx:1525` |
 | `cmd+up` | — | Navigate to Previous Project Grid Item | `src/features/new-task/ui-new-task-overlay/index.tsx:2047` |
-| `cmd+w` | task-panel | Open Worktree in Editor | `src/features/task/ui-task-panel/index.tsx:2509` |
+| `cmd+w` | task-panel | Open Worktree in Editor | `src/features/task/ui-task-panel/index.tsx:2517` |
 | `ctrl+`` | — | Toggle Terminal | `src/features/project/ui-project-panel/index.tsx:523` |
 | `shift+[` | pr-detail-tab-navigation | Previous PR Detail Tab | `src/features/pull-request/ui-pr-detail/index.tsx:203` |
 | `shift+]` | pr-detail-tab-navigation | Next PR Detail Tab | `src/features/pull-request/ui-pr-detail/index.tsx:197` |
@@ -222,22 +224,22 @@ modifier count. A `—` scope means the binding is registered outside a named
 | `cmd+shift+a` | — | Open Azure Board | `src/routes/__root.tsx:363` |
 | `cmd+shift+b` | skills-settings | Browse Skills Registry | `src/features/settings/ui-skills-settings/index.tsx:60` |
 | `cmd+shift+d` | feed-list-navigation | Dismiss Selected Feed Item | `src/features/feed/ui-feed-list/index.tsx:1537` |
-| `cmd+shift+d` | task-panel | Cycle Diff Mode | `src/features/task/ui-task-panel/index.tsx:2456` |
+| `cmd+shift+d` | task-panel | Cycle Diff Mode | `src/features/task/ui-task-panel/index.tsx:2464` |
 | `cmd+shift+e` | — | Open Project in Editor | `src/features/project/ui-project-panel/index.tsx:494` |
-| `cmd+shift+e` | task-panel | Open Project in Editor | `src/features/task/ui-task-panel/index.tsx:2501` |
+| `cmd+shift+e` | task-panel | Open Project in Editor | `src/features/task/ui-task-panel/index.tsx:2509` |
 | `cmd+shift+escape` | — | Discard Draft and Close | `src/features/new-task/ui-new-task-overlay/index.tsx:1997` |
 | `cmd+shift+f` | review-files-search | Focus File Search | `src/features/agent/ui-worktree-review-view/review-files-tree.tsx:223` |
 | `cmd+shift+f` | — | — | `src/features/project/ui-backlog-overlay/index.tsx:541` |
-| `cmd+shift+g` | task-panel | Toggle Pull Request | `src/features/task/ui-task-panel/index.tsx:2440` |
+| `cmd+shift+g` | task-panel | Toggle Pull Request | `src/features/task/ui-task-panel/index.tsx:2448` |
 | `cmd+shift+k` | worktree-actions | Commit Changes | `src/features/agent/ui-worktree-actions/index.tsx:319` |
 | `cmd+shift+l` | feed-list-navigation | Toggle Low Priority on Selected Feed Item | `src/features/feed/ui-feed-list/index.tsx:1545` |
 | `cmd+shift+m` | worktree-actions | Merge Worktree | `src/features/agent/ui-worktree-actions/index.tsx:331` |
 | `cmd+shift+n` | step-flow-bar | Add Step | `src/features/task/ui-step-flow-bar/index.tsx:820` |
 | `cmd+shift+o` | pr-detail-tab-navigation | Open PR in Azure DevOps | `src/features/pull-request/ui-pr-detail/index.tsx:234` |
-| `cmd+shift+o` | work-item-workspace | Open Work Item in Azure DevOps | `src/features/work-item/ui-work-item-workspace/index.tsx:753` |
+| `cmd+shift+o` | work-item-workspace | Open Work Item in Azure DevOps | `src/features/work-item/ui-work-item-workspace/index.tsx:785` |
 | `cmd+shift+p` | worktree-actions | Create Pull Request | `src/features/agent/ui-worktree-actions/index.tsx:341` |
 | `cmd+shift+p` | feed-list-navigation | Toggle Pin on Selected Feed Item | `src/features/feed/ui-feed-list/index.tsx:1553` |
-| `cmd+shift+r` | task-panel | Cycle Review Mode | `src/features/task/ui-task-panel/index.tsx:2471` |
+| `cmd+shift+r` | task-panel | Cycle Review Mode | `src/features/task/ui-task-panel/index.tsx:2479` |
 | `cmd+shift+s` | — | Generate Summary | `src/features/agent/ui-worktree-review-view/index.tsx:343` |
 | `cmd+shift+s` | — | Toggle Auto-start | `src/features/task/ui-task-panel/add-step-dialog.tsx:991` |
 | `cmd+shift+t` | — | Open Running Commands | `src/routes/__root.tsx:381` |

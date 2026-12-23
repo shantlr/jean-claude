@@ -538,14 +538,13 @@ export function PrOverview({
                 onLinkWorkItem={
                   readOnly
                     ? undefined
-                    : (workItemId) => linkWorkItem.mutate(workItemId)
+                    : (workItemId) => linkWorkItem.mutateAsync(workItemId)
                 }
                 onUnlinkWorkItem={
                   readOnly
                     ? undefined
                     : (workItemId) => unlinkWorkItem.mutate(workItemId)
                 }
-                isLinkingWorkItem={linkWorkItem.isPending}
                 isUnlinkingWorkItem={unlinkWorkItem.isPending}
                 readOnly={readOnly}
               />

@@ -45,6 +45,16 @@ const CLAUDE_THINKING_EFFORTS: ThinkingEffort[] = [
   'max',
 ];
 
+/**
+ * Claude models are static, so their efforts are known without a capability
+ * lookup. Main-process callers have none, and would otherwise drop `xhigh`.
+ */
+export const CLAUDE_MODEL_THINKING_EFFORTS = {
+  opus: ['low', 'medium', 'high', 'xhigh', 'max'],
+  sonnet: ['low', 'medium', 'high', 'max'],
+  haiku: ['low', 'medium', 'high'],
+} satisfies Record<string, ThinkingEffort[]>;
+
 const OPENCODE_THINKING_EFFORTS: ThinkingEffort[] = [
   'default',
   'none',
@@ -77,10 +87,13 @@ export function getThinkingEffortOptions({
   }
 
   if (backend === 'claude-code') {
+    const efforts =
+      capabilities?.thinkingEfforts ??
+      new Map<string, ThinkingEffort[]>(
+        Object.entries(CLAUDE_MODEL_THINKING_EFFORTS),
+      ).get(model);
     return optionsForEfforts(
-      capabilities?.thinkingEfforts
-        ? ['default', ...capabilities.thinkingEfforts]
-        : CLAUDE_THINKING_EFFORTS,
+      efforts ? ['default', ...efforts] : CLAUDE_THINKING_EFFORTS,
     );
   }
 

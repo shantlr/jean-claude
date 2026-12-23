@@ -30,7 +30,11 @@ export type WorkItemsViewMode = 'list' | 'board';
  * project, so narrowing the board down while picking work items for a new task
  * never rewrites what the standalone Azure Board overlay shows.
  */
-export type WorkItemWorkspaceSurface = 'board' | 'new-task' | 'task-panel';
+export type WorkItemWorkspaceSurface =
+  | 'board'
+  | 'new-task'
+  | 'task-panel'
+  | 'pull-request';
 
 export function workItemWorkspaceScopeKey({
   surface,

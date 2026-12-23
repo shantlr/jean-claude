@@ -120,3 +120,22 @@ describe('getThinkingEffortOptions', () => {
     ).toBe('high');
   });
 });
+
+describe('Claude efforts without model capabilities', () => {
+  it.each([
+    ['opus', 'xhigh', 'xhigh'],
+    ['opus', 'max', 'max'],
+    ['sonnet', 'xhigh', 'default'],
+    ['haiku', 'max', 'default'],
+    ['default', 'xhigh', 'default'],
+    ['claude-custom', 'max', 'max'],
+  ] as const)('resolves %s/%s to %s', (model, effort, expected) => {
+    expect(
+      normalizeThinkingEffortForModel({
+        backend: 'claude-code',
+        model,
+        effort,
+      }),
+    ).toBe(expected);
+  });
+});

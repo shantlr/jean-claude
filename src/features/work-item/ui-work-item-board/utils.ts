@@ -205,3 +205,16 @@ export function groupWorkItemsByBoardColumns({
       })),
   ];
 }
+
+/**
+ * Left/right must move the caret while the user edits search text. In an empty
+ * field there is no caret to move, so the arrows stay available for navigation.
+ */
+export function isEditingText() {
+  const element = document.activeElement;
+  return (
+    (element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement) &&
+    element.value.length > 0
+  );
+}

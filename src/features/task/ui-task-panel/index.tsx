@@ -3454,6 +3454,7 @@ export function TaskPanel({ taskId }: { taskId: string }) {
             projectPath={taskRootPath}
             lineStart={rightPane.lineStart}
             lineEnd={rightPane.lineEnd}
+            onOpenFile={openFilePreview}
             onClose={closeRightPane}
           />
         )}

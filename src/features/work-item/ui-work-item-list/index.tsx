@@ -10,6 +10,7 @@ import {
 } from '@shared/work-item-field-types';
 
 import type { AzureDevOpsWorkItem } from '@/lib/api';
+import { isEditingText } from '@/features/work-item/ui-work-item-board/utils';
 import { useCommands } from '@/common/hooks/use-commands';
 import { useCurrentAzureUser } from '@/hooks/use-work-items';
 import { UserAvatar } from '@/common/ui/user-avatar';
@@ -169,13 +170,19 @@ export function WorkItemList({
     {
       label: 'Navigate Left',
       shortcut: 'left',
-      handler: () => navigate('left'),
+      handler: () => {
+        if (isEditingText()) return false;
+        navigate('left');
+      },
       hideInCommandPalette: true,
     },
     {
       label: 'Navigate Right',
       shortcut: 'right',
-      handler: () => navigate('right'),
+      handler: () => {
+        if (isEditingText()) return false;
+        navigate('right');
+      },
       hideInCommandPalette: true,
     },
   ]);

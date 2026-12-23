@@ -18,7 +18,7 @@ import { useCommands } from '@/common/hooks/use-commands';
 import { useCurrentAzureUser } from '@/hooks/use-work-items';
 
 
-import { groupWorkItemsByBoardColumns } from './utils';
+import { groupWorkItemsByBoardColumns, isEditingText } from './utils';
 import type { WorkItemDisplayConfig } from '@shared/work-item-display-config-types';
 
 import { WorkItemBoardCard } from './card-board-item';
@@ -227,13 +227,19 @@ export const WorkItemBoard = memo(function WorkItemBoard({
     {
       label: 'Navigate Left',
       shortcut: 'left',
-      handler: () => navigate('left'),
+      handler: () => {
+        if (isEditingText()) return false;
+        navigate('left');
+      },
       hideInCommandPalette: true,
     },
     {
       label: 'Navigate Right',
       shortcut: 'right',
-      handler: () => navigate('right'),
+      handler: () => {
+        if (isEditingText()) return false;
+        navigate('right');
+      },
       hideInCommandPalette: true,
     },
   ]);

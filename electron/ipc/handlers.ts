@@ -514,6 +514,7 @@ import { dbg } from '../lib/debug';
 import { deleteProjectRetainingMemory } from '../services/project-deletion-service';
 import { detectProjectLogos } from '../services/project-logo-detection-service';
 import { detectProjects } from '../services/project-detection-service';
+import { boardSharesRepoProject } from '@shared/task-work-item-links';
 import { encodeLocalImageUrl } from '../services/local-image-protocol-service';
 import { ensureAndroidMetroReverse } from '../services/mobile-preview-android-adapter';
 import { eureciaSessionService } from '../services/eurecia-session-service';
@@ -4755,6 +4756,7 @@ export function registerIpcHandlers() {
         taskWorkItems: {
           workItemIds: task.workItemIds,
           workItemUrls: task.workItemUrls,
+          linkIdsWithoutUrl: boardSharesRepoProject(project),
         },
       });
 

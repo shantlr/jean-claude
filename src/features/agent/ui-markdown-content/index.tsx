@@ -353,6 +353,9 @@ function showOpenError(message: string) {
   useToastStore.getState().addToast({ type: 'error', message });
 }
 
+/** Turns a path written in the markdown into an absolute one, or null. */
+type ResolveLocalPath = (path: string) => string | null;
+
 type LocalFileLinkAction = 'image-modal' | 'default-app' | 'file-preview';
 
 /**
@@ -379,20 +382,20 @@ function toAbsoluteLocalPath({
 /**
  * Decides how a local file link opens, or null to leave it un-intercepted.
  * Images/media open from here, so they need an absolute path — either written
- * that way or resolvable via `localPathRoot`. Code files go to the host's file
+ * that way or resolvable via `resolveLocalPath`. Code files go to the host's file
  * preview, which resolves relative paths itself.
  */
 function getLocalFileLinkAction({
   path,
   hasFilePreview,
-  localPathRoot,
+  resolveLocalPath,
 }: {
   path: string;
   hasFilePreview: boolean;
-  localPathRoot?: string | null;
+  resolveLocalPath: ResolveLocalPath;
 }): { action: LocalFileLinkAction; path: string } | null {
   if (isImagePath(path) || isDefaultAppFile(path)) {
-    const absolutePath = toAbsoluteLocalPath({ path, localPathRoot });
+    const absolutePath = resolveLocalPath(path);
     if (!absolutePath) return null;
     return {
       action: isImagePath(path) ? 'image-modal' : 'default-app',
@@ -452,11 +455,12 @@ type MarkdownLinkContextValue = {
     lineStart?: number,
     lineEnd?: number,
   ) => void;
-  localPathRoot?: string | null;
+  resolveLocalPath: ResolveLocalPath;
   onImageOpen: (image: { src: string; alt: string }) => void;
 };
 
 const MarkdownLinkContext = React.createContext<MarkdownLinkContextValue>({
+  resolveLocalPath: (path) => toAbsoluteLocalPath({ path, localPathRoot: null }),
   onImageOpen: () => {},
 });
 
@@ -475,7 +479,7 @@ function MarkdownLink({
   href?: string;
   children?: ReactNode;
 }) {
-  const { onFilePathClick, localPathRoot, onImageOpen } =
+  const { onFilePathClick, resolveLocalPath, onImageOpen } =
     React.useContext(MarkdownLinkContext);
 
   if (href?.startsWith('azure-devops-mention:')) {
@@ -491,14 +495,13 @@ function MarkdownLink({
     ? getLocalFileLinkAction({
         path: localFile.path,
         hasFilePreview: !!onFilePathClick,
-        localPathRoot,
+        resolveLocalPath,
       })
     : null;
   if (localFile && localFileAction) {
     // Show the resolved absolute path when the worktree root is known.
     const displayPath =
-      toAbsoluteLocalPath({ path: localFile.path, localPathRoot }) ??
-      localFile.path;
+      resolveLocalPath(localFile.path) ?? localFile.path;
     return (
       <LinkTargetTooltip target={`${displayPath}${formatLineRange(localFile)}`}>
         <a
@@ -578,21 +581,21 @@ const RELATIVE_PATH = /^(?:\.\/[\w.-][\w.\-/]*|[\w-][\w.-]*\/[\w.\-/]+)$/;
 
 /**
  * Local image path written as inline code: absolute (`/tmp/x/shot.png`), or
- * relative (`tasks/x/shot.png`) when `localPathRoot` can resolve it.
+ * relative (`tasks/x/shot.png`) when `resolveLocalPath` can resolve it.
  * Returns the absolute path to open, or null.
  */
 function getInlineImagePath({
   text,
-  localPathRoot,
+  resolveLocalPath,
 }: {
   text: string;
-  localPathRoot: string | null | undefined;
+  resolveLocalPath: ResolveLocalPath;
 }): string | null {
   const path = text.trim();
   if (!path || /\s/.test(path) || !isImagePath(path)) return null;
   if (LOCAL_IMAGE_ROOT.test(path)) return path;
-  if (!localPathRoot || !RELATIVE_PATH.test(path)) return null;
-  return toAbsoluteLocalPath({ path, localPathRoot });
+  if (!RELATIVE_PATH.test(path)) return null;
+  return resolveLocalPath(path);
 }
 
 /**
@@ -1189,6 +1192,48 @@ function MarkdownImage({
   );
 }
 
+/**
+ * Absolute path of a relative image source (`./docs/arch.png`), or null.
+ * Rooted sources (`/logo.png`) are left alone: they are usually web routes.
+ */
+function getRelativeImagePath({
+  src,
+  resolveLocalPath,
+}: {
+  src: string;
+  resolveLocalPath: ResolveLocalPath;
+}): string | null {
+  const path = parseLocalFileLink(src)?.path;
+  if (!path || isAbsoluteLocalPath(path) || !isImagePath(path)) return null;
+  return resolveLocalPath(path);
+}
+
+/** Relative sources would load against the app's own URL, so fetch one first. */
+function LocalMarkdownImage({
+  path,
+  fallbackSrc,
+  children,
+}: {
+  path: string;
+  fallbackSrc: string;
+  children: (src: string) => ReactNode;
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api.fs
+      .getImageUrl(path)
+      .catch(() => null)
+      .then((url) => {
+        if (!cancelled) setSrc(url ?? fallbackSrc);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [path, fallbackSrc]);
+  return src === null ? null : children(src);
+}
+
 function getSizedFigureStyle(
   requestedSize: { width: number; height?: number } | undefined,
 ): React.CSSProperties | undefined {
@@ -1733,6 +1778,7 @@ export function MarkdownContent({
   renderMermaid = false,
   linkInlineUrls = false,
   localPathRoot: localPathRootProp,
+  resolveLocalPath: resolveLocalPathProp,
 }: {
   content: string;
   onFilePathClick?: (
@@ -1753,9 +1799,17 @@ export function MarkdownContent({
    * `LocalPathRootProvider` (the task worktree inside a message stream).
    */
   localPathRoot?: string | null;
+  /** Overrides `localPathRoot` resolution. Must be referentially stable. */
+  resolveLocalPath?: ResolveLocalPath;
 }) {
   const inheritedLocalPathRoot = useLocalPathRoot();
   const localPathRoot = localPathRootProp ?? inheritedLocalPathRoot;
+  const resolveLocalPath = useMemo<ResolveLocalPath>(
+    () =>
+      resolveLocalPathProp ??
+      ((path) => toAbsoluteLocalPath({ path, localPathRoot })),
+    [resolveLocalPathProp, localPathRoot],
+  );
   const [selectedImage, setSelectedImage] = useState<{
     src: string;
     alt: string;
@@ -1778,10 +1832,10 @@ export function MarkdownContent({
   const linkContextValue = useMemo<MarkdownLinkContextValue>(
     () => ({
       onFilePathClick: stableOnFilePathClick,
-      localPathRoot,
+      resolveLocalPath,
       onImageOpen: setSelectedImage,
     }),
-    [stableOnFilePathClick, localPathRoot],
+    [stableOnFilePathClick, resolveLocalPath],
   );
   const normalizedContent = useMemo(
     () => normalizeMarkdownContent(content),
@@ -1880,7 +1934,7 @@ export function MarkdownContent({
 
           const imagePath = getInlineImagePath({
             text: children,
-            localPathRoot,
+            resolveLocalPath,
           });
           if (imagePath) {
             return (
@@ -2041,33 +2095,38 @@ export function MarkdownContent({
       const requestedSize = getMarkdownImageSizeFromTitle(title);
       const renderedTitle = requestedSize ? undefined : title;
 
-      if (isGifSource(src)) {
-        return (
+      const renderImage = (imageSrc: string) => isGifSource(imageSrc) ? (
           <GifFrameScrubber
-            src={src}
+            src={imageSrc}
             alt={resolvedAlt}
             imageClassName={imageClassName}
             interactive={interactive}
             requestedSize={requestedSize}
             onOpen={() =>
-              setSelectedImage({ src, alt: resolvedAlt })
+              setSelectedImage({ src: imageSrc, alt: resolvedAlt })
             }
           />
-        );
-      }
-
-      return (
+        ) : (
         <MarkdownImage
-          src={src}
+          src={imageSrc}
           alt={resolvedAlt}
           title={renderedTitle}
           imageClassName={imageClassName}
           interactive={interactive}
           requestedSize={requestedSize}
           style={style}
-          onOpen={() => setSelectedImage({ src, alt: resolvedAlt })}
+          onOpen={() => setSelectedImage({ src: imageSrc, alt: resolvedAlt })}
           {...props}
         />
+      );
+
+      const localPath = getRelativeImagePath({ src, resolveLocalPath });
+      return localPath ? (
+        <LocalMarkdownImage key={localPath} path={localPath} fallbackSrc={src}>
+          {renderImage}
+        </LocalMarkdownImage>
+      ) : (
+        renderImage(src)
       );
     },
     }),
@@ -2077,7 +2136,7 @@ export function MarkdownContent({
       imagePresentation,
       interactiveImages,
       linkInlineUrls,
-      localPathRoot,
+      resolveLocalPath,
       renderMermaid,
     ],
   );

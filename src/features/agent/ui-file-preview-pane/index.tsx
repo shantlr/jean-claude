@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { ExternalLink, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { api } from '@/lib/api';
@@ -15,6 +15,7 @@ import { useSpreadsheetFile } from '@/hooks/use-spreadsheet-file';
 import { useFilePreviewPaneWidth } from '@/stores/navigation';
 
 import { getPreviewKind, hasRawToggle, type PreviewKind } from './utils-preview-kind';
+import { resolvePathFromFile } from './utils-resolve-path';
 
 // Code rows are `leading-5` (20px) inside `py-3` (12px) padding; the line
 // highlight overlay positions itself from these.
@@ -34,12 +35,15 @@ export function FilePreviewPane({
   projectPath,
   lineStart,
   lineEnd,
+  onOpenFile,
   onClose,
 }: {
   filePath: string;
   projectPath: string;
   lineStart?: number;
   lineEnd?: number;
+  /** Opens a file linked from the previewed markdown. */
+  onOpenFile: (filePath: string, lineStart?: number, lineEnd?: number) => void;
   onClose: () => void;
 }) {
   const fullPath = filePath.startsWith('/')
@@ -131,13 +135,17 @@ export function FilePreviewPane({
       <Separator />
 
       {/* Content */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div
+        key={fullPath}
+        className="flex min-h-0 flex-1 flex-col overflow-auto"
+      >
         <FilePreviewContent
           fullPath={fullPath}
           kind={kind}
           showRaw={canToggleRaw && showRaw}
           lineStart={lineStart}
           lineEnd={lineEnd}
+          onOpenFile={onOpenFile}
         />
       </div>
     </div>
@@ -150,25 +158,33 @@ function FilePreviewContent({
   showRaw,
   lineStart,
   lineEnd,
+  onOpenFile,
 }: {
   fullPath: string;
   kind: PreviewKind;
   showRaw: boolean;
   lineStart?: number;
   lineEnd?: number;
+  onOpenFile: (filePath: string, lineStart?: number, lineEnd?: number) => void;
 }) {
+  const resolveLocalPath = useCallback(
+    (path: string) => resolvePathFromFile({ fromFile: fullPath, path }),
+    [fullPath],
+  );
   const spreadsheet = useSpreadsheetFile(fullPath);
   const needsText = kind !== 'image' && kind !== 'spreadsheet';
   const needsImage = kind === 'image' || kind === 'svg';
 
+  // Own query keys: the file explorer and review view cache `file-content` and
+  // `image-content` forever, so sharing them would pin what we read here.
   const text = useQuery({
-    queryKey: ['file-content', fullPath],
+    queryKey: ['file-preview-content', fullPath],
     queryFn: () => api.fs.readFile(fullPath),
     enabled: needsText,
     refetchOnWindowFocus: false,
   });
   const image = useQuery({
-    queryKey: ['image-content', fullPath],
+    queryKey: ['file-preview-image', fullPath],
     queryFn: () => api.fs.readImageAsDataUrl(fullPath),
     enabled: needsImage,
     refetchOnWindowFocus: false,
@@ -221,7 +237,11 @@ function FilePreviewContent({
           content={content}
           renderMermaid
           enableImageModal
-          localPathRoot={fullPath.slice(0, fullPath.lastIndexOf('/'))}
+          resolveLocalPath={resolveLocalPath}
+          onFilePathClick={(path, start, end) => {
+            const target = resolveLocalPath(path);
+            if (target) onOpenFile(target, start, end);
+          }}
         />
       </div>
     );

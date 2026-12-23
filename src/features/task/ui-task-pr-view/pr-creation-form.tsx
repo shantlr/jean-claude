@@ -23,7 +23,10 @@ import {
 } from '@/hooks/use-create-pull-request';
 import { AzureMarkdownContent } from '@/features/common/ui-azure-html-content';
 import { descriptionPreviewMarkdown } from '@/lib/description-preview-markdown';
-import { getTaskWorkItemIdsForAzurePr } from '@shared/task-work-item-links';
+import {
+  boardSharesRepoProject,
+  getTaskWorkItemIdsForAzurePr,
+} from '@shared/task-work-item-links';
 import { useProvider } from '@/hooks/use-providers';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useGeneratePrDescription } from '@/hooks/use-generate-pr-description';
@@ -168,8 +171,12 @@ export function PrCreationForm({
   const branchName = task?.branchName ?? '';
   const workItemIds = task?.workItemIds ?? [];
   const linkableWorkItemIds =
-    task && repoProvider
-      ? getTaskWorkItemIdsForAzurePr(task, repoProvider.baseUrl)
+    task && project && repoProvider
+      ? getTaskWorkItemIdsForAzurePr({
+          task,
+          repoBaseUrl: repoProvider.baseUrl,
+          linkIdsWithoutUrl: boardSharesRepoProject(project),
+        })
       : [];
   const skippedWorkItemIds = workItemIds.filter(
     (id) => !linkableWorkItemIds.includes(id),

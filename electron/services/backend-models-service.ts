@@ -2,6 +2,7 @@ import { exec, type ExecOptions } from 'child_process';
 import { promisify } from 'util';
 
 import type { AgentBackendType } from '@shared/agent-backend-types';
+import { CLAUDE_MODEL_THINKING_EFFORTS } from '@shared/thinking-settings';
 import type { ThinkingEffort } from '@shared/types';
 
 import { dbg } from '../lib/debug';
@@ -48,19 +49,19 @@ const CLAUDE_CODE_MODELS: BackendModel[] = [
     id: 'opus',
     label: 'Opus',
     supportsThinking: true,
-    thinkingEfforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+    thinkingEfforts: CLAUDE_MODEL_THINKING_EFFORTS.opus,
   },
   {
     id: 'sonnet',
     label: 'Sonnet',
     supportsThinking: true,
-    thinkingEfforts: ['low', 'medium', 'high', 'max'],
+    thinkingEfforts: CLAUDE_MODEL_THINKING_EFFORTS.sonnet,
   },
   {
     id: 'haiku',
     label: 'Haiku',
     supportsThinking: true,
-    thinkingEfforts: ['low', 'medium', 'high'],
+    thinkingEfforts: CLAUDE_MODEL_THINKING_EFFORTS.haiku,
   },
 ];
 

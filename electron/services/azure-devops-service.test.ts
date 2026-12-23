@@ -79,9 +79,28 @@ describe('createPullRequest', () => {
       refs: [{ id: '202' }],
     },
     { workItemUrls: ['', ''], refs: undefined },
+    // Same Azure project for board and repo: a missing URL is not a mismatch.
+    {
+      workItemUrls: null,
+      linkIdsWithoutUrl: true,
+      refs: [{ id: '101' }, { id: '202' }],
+    },
+    {
+      workItemUrls: [
+        'https://dev.azure.com/old-org/boards-project/_workitems/edit/101',
+        '',
+      ],
+      linkIdsWithoutUrl: true,
+      refs: [{ id: '202' }],
+    },
   ])('links only task work items verified to be in the repository organization ($refs)', async ({
     workItemUrls,
+    linkIdsWithoutUrl = false,
     refs,
+  }: {
+    workItemUrls: string[] | null;
+    linkIdsWithoutUrl?: boolean;
+    refs: { id: string }[] | undefined;
   }) => {
     findProviderByIdMock.mockResolvedValue({
       type: 'azure-devops',
@@ -106,6 +125,7 @@ describe('createPullRequest', () => {
       taskWorkItems: {
         workItemIds: ['101', '202'],
         workItemUrls,
+        linkIdsWithoutUrl,
       },
     });
 

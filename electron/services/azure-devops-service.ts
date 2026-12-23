@@ -2303,7 +2303,9 @@ export async function createPullRequest(params: {
   description: string;
   isDraft: boolean;
   workItemIds?: string[];
-  taskWorkItems?: Pick<Task, 'workItemIds' | 'workItemUrls'>;
+  taskWorkItems?: Pick<Task, 'workItemIds' | 'workItemUrls'> & {
+    linkIdsWithoutUrl: boolean;
+  };
 }): Promise<{ id: number; url: string }> {
   const provider = await ProviderRepository.findById(params.providerId);
   if (!provider) {
@@ -2324,7 +2326,11 @@ export async function createPullRequest(params: {
   }
 
   const workItemIds = params.taskWorkItems
-    ? getTaskWorkItemIdsForAzurePr(params.taskWorkItems, provider.baseUrl)
+    ? getTaskWorkItemIdsForAzurePr({
+        task: params.taskWorkItems,
+        repoBaseUrl: provider.baseUrl,
+        linkIdsWithoutUrl: params.taskWorkItems.linkIdsWithoutUrl,
+      })
     : params.workItemIds;
 
   const response = await fetch(

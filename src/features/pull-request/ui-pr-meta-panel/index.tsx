@@ -65,7 +65,6 @@ export function PrMetaPanel({
   azureProjectName,
   onLinkWorkItem,
   onUnlinkWorkItem,
-  isLinkingWorkItem,
   isUnlinkingWorkItem,
   readOnly = false,
 }: {
@@ -78,9 +77,8 @@ export function PrMetaPanel({
   isWorkItemsLoading?: boolean;
   azureProjectId?: string;
   azureProjectName?: string;
-  onLinkWorkItem?: (workItemId: number) => void;
+  onLinkWorkItem?: (workItemId: number) => Promise<void>;
   onUnlinkWorkItem?: (workItemId: number) => void;
-  isLinkingWorkItem?: boolean;
   isUnlinkingWorkItem?: boolean;
   readOnly?: boolean;
 }) {
@@ -158,7 +156,6 @@ export function PrMetaPanel({
         azureProjectName={azureProjectName}
         onLink={onLinkWorkItem}
         onUnlink={onUnlinkWorkItem}
-        isLinking={isLinkingWorkItem}
         isUnlinking={isUnlinkingWorkItem}
       />
 

@@ -1,6 +1,6 @@
 import { parseAzureOrgId } from './work-activity-utils';
 
-import type { Task } from './types';
+import type { Project, Task } from './types';
 
 export function getTaskWorkItemUrlsById(
   urls: readonly string[] | null | undefined,
@@ -22,15 +22,45 @@ export function getTaskWorkItemUrlsById(
   return urlsById;
 }
 
-export function getTaskWorkItemIdsForAzurePr(
-  task: Pick<Task, 'workItemIds' | 'workItemUrls'>,
-  repoBaseUrl: string,
-): string[] {
+/** Whether the project's board and repository are the same Azure project. */
+export function boardSharesRepoProject(
+  project: Pick<
+    Project,
+    | 'workItemProviderId'
+    | 'workItemProjectId'
+    | 'repoProviderId'
+    | 'repoProjectId'
+  >,
+): boolean {
+  return (
+    !!project.repoProviderId &&
+    !!project.repoProjectId &&
+    project.workItemProviderId === project.repoProviderId &&
+    project.workItemProjectId === project.repoProjectId
+  );
+}
+
+export function getTaskWorkItemIdsForAzurePr({
+  task,
+  repoBaseUrl,
+  linkIdsWithoutUrl,
+}: {
+  task: Pick<Task, 'workItemIds' | 'workItemUrls'>;
+  repoBaseUrl: string;
+  /**
+   * Ids without a usable saved URL can't be checked against the repository's
+   * organization; pass `boardSharesRepoProject(project)` to vouch for them.
+   */
+  linkIdsWithoutUrl: boolean;
+}): string[] {
   const org = parseAzureOrgId(repoBaseUrl)?.toLowerCase();
   if (!org || !task.workItemIds?.length) return [];
 
   const urlsById = getTaskWorkItemUrlsById(task.workItemUrls);
-  return task.workItemIds.filter(
-    (id) => parseAzureOrgId(urlsById.get(id) ?? null)?.toLowerCase() === org,
-  );
+  return task.workItemIds.filter((id) => {
+    const url = urlsById.get(id);
+    return url
+      ? parseAzureOrgId(url)?.toLowerCase() === org
+      : linkIdsWithoutUrl;
+  });
 }
