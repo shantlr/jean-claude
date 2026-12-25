@@ -87,7 +87,10 @@ import { ModelProfileSwitcher } from '@/features/agent/ui-model-profile-switcher
 import { ModeSelector } from '@/features/agent/ui-mode-selector';
 import { Textarea } from '@/common/ui/textarea';
 import { ThinkingSelector } from '@/features/agent/ui-thinking-selector';
-import { useBackendModels } from '@/hooks/use-backend-models';
+import {
+  backendModelsQueryOptions,
+  useBackendModels,
+} from '@/hooks/use-backend-models';
 import { useCommands } from '@/common/hooks/use-commands';
 import { useQueryClient } from '@tanstack/react-query';
 import { useToastStore } from '@/stores/toasts';
@@ -296,6 +299,7 @@ function AddStepSubmitButton({
   hasReviewComments,
   hasFiles,
   reviewersValid,
+  isSubmitting,
   onSubmit,
 }: {
   taskId: string;
@@ -303,6 +307,7 @@ function AddStepSubmitButton({
   hasReviewComments: boolean;
   hasFiles: boolean;
   reviewersValid: boolean;
+  isSubmitting: boolean;
   onSubmit: () => void;
 }) {
   const promptTemplate = useNavigationStore(
@@ -318,6 +323,7 @@ function AddStepSubmitButton({
       type="button"
       onClick={onSubmit}
       disabled={!canSubmit}
+      loading={isSubmitting}
       variant="primary"
     >
       Add Step
@@ -332,6 +338,7 @@ function AddStepDialogFooter({
   hasReviewComments,
   hasFiles,
   reviewersValid,
+  isSubmitting,
   autoStart,
   onAutoStartChange,
   onClose,
@@ -342,6 +349,7 @@ function AddStepDialogFooter({
   hasReviewComments: boolean;
   hasFiles: boolean;
   reviewersValid: boolean;
+  isSubmitting: boolean;
   autoStart: boolean;
   onAutoStartChange: (enabled: boolean) => void;
   onClose: () => void;
@@ -368,6 +376,7 @@ function AddStepDialogFooter({
           hasReviewComments={hasReviewComments}
           hasFiles={hasFiles}
           reviewersValid={reviewersValid}
+          isSubmitting={isSubmitting}
           onSubmit={onSubmit}
         />
       </div>
@@ -837,7 +846,7 @@ export function AddStepDialog({
         reviewer.focusPrompt.trim().length > 0,
     );
 
-  const handleSubmit = useCallback(async () => {
+  const submitStep = useCallback(async () => {
     const currentDraft = useNavigationStore.getState().addStepDrafts[taskId];
     const promptTemplate = currentDraft?.promptTemplate ?? '';
     const draftPresetType = currentDraft?.presetType ?? 'new-session';
@@ -855,25 +864,44 @@ export function AddStepDialog({
     // A `cmd+j` just before submit: the seeded state still holds the previous
     // profile's model, so wait for the switch and read the re-resolved model.
     let selection = { backend, model, thinkingEffort: normalizedThinkingEffort };
+    let submitReviewers = reviewers;
     if (pendingActivationsRef.current > 0) {
       while (pendingActivationsRef.current > 0) {
         await activationQueueRef.current;
       }
       const resolved = queryClient.getQueryData<ResolvedModel>([...RESOLVED_MODEL_QUERY_KEY, 'agent', projectId ?? null, null]);
       if (resolved && !userTouchedSelectionRef.current) {
+        // `dynamicModels` belongs to the previous backend, where the new model
+        // has no capabilities and its effort would be reset to default.
+        const resolvedModels = await queryClient
+          .fetchQuery(backendModelsQueryOptions(resolved.backend))
+          .catch(() => undefined);
         selection = {
           backend: resolved.backend,
           model: resolved.model,
-          thinkingEffort: normalizeThinkingEffortForModel({
-            backend: resolved.backend,
-            model: resolved.model,
-            effort: resolved.thinkingEffort,
-            capabilities: getModelThinkingCapabilities(
-              resolved.model,
-              dynamicModels,
-            ),
-          }),
+          // Without a model list there is nothing to check the effort against,
+          // so trust the profile rather than drop it.
+          thinkingEffort: resolvedModels
+            ? normalizeThinkingEffortForModel({
+                backend: resolved.backend,
+                model: resolved.model,
+                effort: resolved.thinkingEffort,
+                capabilities: getModelThinkingCapabilities(
+                  resolved.model,
+                  resolvedModels,
+                ),
+              })
+            : resolved.thinkingEffort,
         };
+        // Reviewers still on the previous default follow the profile; ones
+        // moved to another backend by hand stay there.
+        if (resolved.backend !== defaultBackend) {
+          submitReviewers = reviewers.map((reviewer) =>
+            reviewer.backend === defaultBackend
+              ? { ...reviewer, backend: resolved.backend, model: 'default' }
+              : reviewer,
+          );
+        }
       }
     }
     const submitSelection = await resolveRateLimitSwapSelection({
@@ -926,7 +954,7 @@ export function AddStepDialog({
         : [],
       reviewers:
         submitPresetType === 'review-changes'
-          ? reviewers.map((reviewer) => ({
+          ? submitReviewers.map((reviewer) => ({
               ...reviewer,
               label: reviewer.label.trim(),
               focusPrompt: reviewer.focusPrompt.trim(),
@@ -954,18 +982,29 @@ export function AddStepDialog({
     clearDraft,
     projectId,
     queryClient,
-    dynamicModels,
+    defaultBackend,
   ]);
 
-  const handleEnterKey = useCallback(
-    (e: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (e.metaKey || e.ctrlKey) {
-        handleSubmit();
-        return true;
-      }
-    },
-    [handleSubmit],
-  );
+  // Submitting can wait on a profile switch with the dialog still open, so a
+  // second press must not create the step again.
+  const isSubmittingRef = useRef(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const handleSubmit = async () => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    await submitStep().finally(() => {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    });
+  };
+
+  const handleEnterKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.metaKey || e.ctrlKey) {
+      void handleSubmit();
+      return true;
+    }
+  };
 
   const handleImageAttach = useCallback((image: PromptImagePart) => {
     setImages((prev) => [...prev, image]);
@@ -1286,10 +1325,11 @@ export function AddStepDialog({
             }
             hasFiles={files.length > 0}
             reviewersValid={reviewersValid}
+            isSubmitting={isSubmitting}
             autoStart={autoStart}
             onAutoStartChange={setAutoStart}
             onClose={onClose}
-            onSubmit={handleSubmit}
+            onSubmit={() => void handleSubmit()}
           />
         </div>
         {showReviewPreview && (

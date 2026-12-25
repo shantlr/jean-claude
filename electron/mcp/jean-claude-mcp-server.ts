@@ -196,6 +196,7 @@ async function runClaudeSubAgent({
     thinkingEffort === 'low' ||
     thinkingEffort === 'medium' ||
     thinkingEffort === 'high' ||
+    thinkingEffort === 'xhigh' ||
     thinkingEffort === 'max'
   ) {
     options.effort = thinkingEffort;

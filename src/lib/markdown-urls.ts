@@ -118,6 +118,9 @@ export function parseLocalFileLink(
   }
 
   if (!path || path.endsWith('/')) return null;
+  // `file:////host/share` is a Windows network path: even checking that it
+  // exists contacts the remote host.
+  if (/^[\\/]{2}/.test(path)) return null;
 
   const fileName = path.split('/').pop() ?? '';
   if (!isFileUrl && !/\.[a-z][a-z\d]*$/i.test(fileName)) return null;

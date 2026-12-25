@@ -141,6 +141,7 @@ export function FilePreviewPane({
       >
         <FilePreviewContent
           fullPath={fullPath}
+          projectPath={projectPath}
           kind={kind}
           showRaw={canToggleRaw && showRaw}
           lineStart={lineStart}
@@ -152,8 +153,33 @@ export function FilePreviewPane({
   );
 }
 
+/**
+ * Paths mentioned in prose (`see src/foo.ts`) are usually written from the
+ * project root, unlike markdown links, which are relative to their file.
+ */
+async function resolveTextPath({
+  path,
+  projectPath,
+  resolveFromFile,
+}: {
+  path: string;
+  projectPath: string;
+  resolveFromFile: (path: string) => string | null;
+}): Promise<string | null> {
+  const fromFile = resolveFromFile(path);
+  if (/^(?:\/|\.\.?\/)/.test(path)) return fromFile;
+  const fromRoot = `${projectPath}/${path}`;
+  const exists = async (target: string) =>
+    (await api.fs.getFileSize(target).catch(() => null)) !== null;
+  if (fromFile && !(await exists(fromRoot)) && (await exists(fromFile))) {
+    return fromFile;
+  }
+  return fromRoot;
+}
+
 function FilePreviewContent({
   fullPath,
+  projectPath,
   kind,
   showRaw,
   lineStart,
@@ -161,6 +187,7 @@ function FilePreviewContent({
   onOpenFile,
 }: {
   fullPath: string;
+  projectPath: string;
   kind: PreviewKind;
   showRaw: boolean;
   lineStart?: number;
@@ -240,6 +267,14 @@ function FilePreviewContent({
           resolveLocalPath={resolveLocalPath}
           onFilePathClick={(path, start, end) => {
             const target = resolveLocalPath(path);
+            if (target) onOpenFile(target, start, end);
+          }}
+          onTextPathClick={async (path, start, end) => {
+            const target = await resolveTextPath({
+              path,
+              projectPath,
+              resolveFromFile: resolveLocalPath,
+            });
             if (target) onOpenFile(target, start, end);
           }}
         />

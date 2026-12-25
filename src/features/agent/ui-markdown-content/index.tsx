@@ -328,14 +328,30 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   );
 }
 
+function isLocalImageFileUrl(url: string): boolean {
+  if (!url.startsWith('file://')) return false;
+  const path = parseLocalFileLink(url)?.path;
+  return !!path && isImagePath(path);
+}
+
 function customUrlTransform(
   url: string,
   key: string,
   node: Readonly<{ tagName: string }>,
   allowBlobImages: boolean,
+  allowLocalImages: boolean,
 ): string {
   // Local file links are intercepted in the `a` renderer and opened via IPC.
   if (key === 'href' && parseLocalFileLink(url)) {
+    return url;
+  }
+  // Same for `file://` images, which the `img` renderer loads via IPC.
+  if (
+    allowLocalImages &&
+    key === 'src' &&
+    node.tagName === 'img' &&
+    isLocalImageFileUrl(url)
+  ) {
     return url;
   }
 
@@ -1193,10 +1209,11 @@ function MarkdownImage({
 }
 
 /**
- * Absolute path of a relative image source (`./docs/arch.png`), or null.
- * Rooted sources (`/logo.png`) are left alone: they are usually web routes.
+ * Absolute path of a local image source: relative (`./docs/arch.png`),
+ * absolute (`/tmp/shot.png`) or `file://`. Returns null for anything else.
+ * Other rooted sources (`/logo.png`) are left alone: usually web routes.
  */
-function getRelativeImagePath({
+function getLocalImagePath({
   src,
   resolveLocalPath,
 }: {
@@ -1204,11 +1221,16 @@ function getRelativeImagePath({
   resolveLocalPath: ResolveLocalPath;
 }): string | null {
   const path = parseLocalFileLink(src)?.path;
-  if (!path || isAbsoluteLocalPath(path) || !isImagePath(path)) return null;
+  if (!path || !isImagePath(path)) return null;
+  if (isAbsoluteLocalPath(path)) {
+    return isLocalImageFileUrl(src) || LOCAL_IMAGE_ROOT.test(path)
+      ? path
+      : null;
+  }
   return resolveLocalPath(path);
 }
 
-/** Relative sources would load against the app's own URL, so fetch one first. */
+/** Local paths would load against the app's own URL, so fetch a real one first. */
 function LocalMarkdownImage({
   path,
   fallbackSrc,
@@ -1769,8 +1791,9 @@ function MarkdownTableBlock({
 export function MarkdownContent({
   content,
   onFilePathClick,
+  onTextPathClick = onFilePathClick,
   imageClassName,
-  enableImageModal = false,
+  enableImageModal,
   imagePresentation = 'inline',
   allowBlobImages = false,
   truncateToChars,
@@ -1786,7 +1809,20 @@ export function MarkdownContent({
     lineStart?: number,
     lineEnd?: number,
   ) => void;
+  /**
+   * Handles paths found in plain text (`see src/foo.ts`) when they resolve
+   * differently from markdown links. Defaults to `onFilePathClick`.
+   */
+  onTextPathClick?: (
+    filePath: string,
+    lineStart?: number,
+    lineEnd?: number,
+  ) => void;
   imageClassName?: string;
+  /**
+   * Click an image to preview it. By default every image is clickable except
+   * those inside a link, which follow the link; `true` includes those too.
+   */
   enableImageModal?: boolean;
   imagePresentation?: 'inline' | 'footer-thumbnails';
   allowBlobImages?: boolean;
@@ -1810,6 +1846,10 @@ export function MarkdownContent({
       ((path) => toAbsoluteLocalPath({ path, localPathRoot })),
     [resolveLocalPathProp, localPathRoot],
   );
+  // Images load without a click, so only content with a local root (agent
+  // messages, previewed files) may read from disk. Remote content (PR comments,
+  // work items, registry skills) has none.
+  const allowLocalImages = !!(resolveLocalPathProp ?? localPathRoot);
   const [selectedImage, setSelectedImage] = useState<{
     src: string;
     alt: string;
@@ -1820,6 +1860,19 @@ export function MarkdownContent({
   useEffect(() => {
     onFilePathClickRef.current = onFilePathClick;
   }, [onFilePathClick]);
+  const onTextPathClickRef = useRef(onTextPathClick);
+  useEffect(() => {
+    onTextPathClickRef.current = onTextPathClick;
+  }, [onTextPathClick]);
+  const hasTextPathHandler = !!onTextPathClick;
+  const stableOnTextPathClick = useMemo(
+    () =>
+      hasTextPathHandler
+        ? (filePath: string, lineStart?: number, lineEnd?: number) =>
+            onTextPathClickRef.current?.(filePath, lineStart, lineEnd)
+        : undefined,
+    [hasTextPathHandler],
+  );
   const hasFilePreview = !!onFilePathClick;
   const stableOnFilePathClick = useMemo(
     () =>
@@ -1877,14 +1930,13 @@ export function MarkdownContent({
     () => splitPromptXmlSegments(renderedContent),
     [renderedContent],
   );
-  const interactiveImages =
-    enableImageModal || imagePresentation === 'footer-thumbnails';
   const footerImages = useMemo(
     () =>
       resolvedExtractedContent.images.filter((image) =>
+        (allowLocalImages && isLocalImageFileUrl(image.src)) ||
         sanitizeMarkdownUrl(image.src, { allowBlob: allowBlobImages }),
       ),
-    [allowBlobImages, resolvedExtractedContent.images],
+    [allowBlobImages, allowLocalImages, resolvedExtractedContent.images],
   );
   // Memoized so streaming re-renders don't hand ReactMarkdown new component
   // types, which would remount every paragraph/link (and reset hover state).
@@ -1908,7 +1960,7 @@ export function MarkdownContent({
           {typeof renderedChildren === 'string' ? (
             <TextWithFilePaths
               text={renderedChildren}
-              onFilePathClick={stableOnFilePathClick}
+              onFilePathClick={stableOnTextPathClick}
             />
           ) : (
             renderedChildren
@@ -2091,11 +2143,14 @@ export function MarkdownContent({
       }
 
       const resolvedAlt = alt || '';
-      const interactive = interactiveImages;
       const requestedSize = getMarkdownImageSizeFromTitle(title);
       const renderedTitle = requestedSize ? undefined : title;
 
-      const renderImage = (imageSrc: string) => isGifSource(imageSrc) ? (
+      const renderImage = (imageSrc: string) => (
+        <InsideLinkContext.Consumer>
+          {(insideLink) => {
+            const interactive = enableImageModal ?? !insideLink;
+            return isGifSource(imageSrc) ? (
           <GifFrameScrubber
             src={imageSrc}
             alt={resolvedAlt}
@@ -2118,9 +2173,14 @@ export function MarkdownContent({
           onOpen={() => setSelectedImage({ src: imageSrc, alt: resolvedAlt })}
           {...props}
         />
+            );
+          }}
+        </InsideLinkContext.Consumer>
       );
 
-      const localPath = getRelativeImagePath({ src, resolveLocalPath });
+      const localPath = allowLocalImages
+        ? getLocalImagePath({ src, resolveLocalPath })
+        : null;
       return localPath ? (
         <LocalMarkdownImage key={localPath} path={localPath} fallbackSrc={src}>
           {renderImage}
@@ -2131,10 +2191,11 @@ export function MarkdownContent({
     },
     }),
     [
-      stableOnFilePathClick,
+      stableOnTextPathClick,
       imageClassName,
       imagePresentation,
-      interactiveImages,
+      enableImageModal,
+      allowLocalImages,
       linkInlineUrls,
       resolveLocalPath,
       renderMermaid,
@@ -2149,7 +2210,7 @@ export function MarkdownContent({
               key={segmentIndex}
               code={segment.content}
               tag={segment.tag}
-              onFilePathClick={onFilePathClick}
+              onFilePathClick={onTextPathClick}
             />
           ) : (
             <MarkdownSourceContext.Provider
@@ -2160,7 +2221,13 @@ export function MarkdownContent({
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               urlTransform={(url, key, node) =>
-                customUrlTransform(url, key, node, allowBlobImages)
+                customUrlTransform(
+                  url,
+                  key,
+                  node,
+                  allowBlobImages,
+                  allowLocalImages,
+                )
               }
               components={markdownComponents}
             >
@@ -2174,34 +2241,53 @@ export function MarkdownContent({
 
       {imagePresentation === 'footer-thumbnails' && footerImages.length > 0 && (
         <div className="border-glass-border mt-3 flex flex-wrap items-center gap-2 border-t pt-2.5">
-          {footerImages.map((image, index) => (
-            <button
-              key={`${image.src}-${index}`}
-              type="button"
-              className="group/thumb border-glass-border bg-bg-1 hover:border-glass-border-strong relative h-12 w-12 shrink-0 overflow-hidden rounded border transition-colors"
-              onClick={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                setSelectedImage(image);
-              }}
-              aria-label={image.alt || `Open image ${index + 1}`}
-            >
-              <img
-                src={image.src}
-                alt={image.alt}
-                className="h-full w-full object-cover"
-              />
-            </button>
-          ))}
+          {footerImages.map((image, index) => {
+            const renderThumbnail = (src: string) => (
+              <button
+                key={`${image.src}-${index}`}
+                type="button"
+                className="group/thumb border-glass-border bg-bg-1 hover:border-glass-border-strong relative h-12 w-12 shrink-0 overflow-hidden rounded border transition-colors"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSelectedImage({ src, alt: image.alt });
+                }}
+                aria-label={image.alt || `Open image ${index + 1}`}
+              >
+                <img
+                  src={src}
+                  alt={image.alt}
+                  className="h-full w-full object-cover"
+                />
+              </button>
+            );
+            const localPath = allowLocalImages
+              ? getLocalImagePath({ src: image.src, resolveLocalPath })
+              : null;
+            return localPath ? (
+              <LocalMarkdownImage
+                key={`${localPath}-${index}`}
+                path={localPath}
+                fallbackSrc={image.src}
+              >
+                {renderThumbnail}
+              </LocalMarkdownImage>
+            ) : (
+              renderThumbnail(image.src)
+            );
+          })}
         </div>
       )}
 
       {selectedImage && (
-        <ImagePreviewModal
-          imageUrl={selectedImage.src}
-          title={selectedImage.alt || 'Image preview'}
-          onClose={() => setSelectedImage(null)}
-        />
+        // Scoped like the table modal: must not unmount a parent modal.
+        <ModalArbitrationScope>
+          <ImagePreviewModal
+            imageUrl={selectedImage.src}
+            title={selectedImage.alt || 'Image preview'}
+            onClose={() => setSelectedImage(null)}
+          />
+        </ModalArbitrationScope>
       )}
     </>
   );

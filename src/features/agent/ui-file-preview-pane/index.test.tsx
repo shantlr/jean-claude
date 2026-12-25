@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 
-const fs = vi.hoisted(() => ({ readFile: vi.fn(), getImageUrl: vi.fn() }));
+const fs = vi.hoisted(() => ({ readFile: vi.fn(), getImageUrl: vi.fn(), getFileSize: vi.fn() }));
 vi.mock('@/lib/api', () => ({ api: { fs, shell: {} } }));
 
 import { FilePreviewPane } from '.';
@@ -24,7 +24,7 @@ beforeEach(async () => {
   fs.getImageUrl.mockReset();
   fs.readFile.mockResolvedValue({
     content:
-      '![arch](../img/arch%20v2.png) ![logo](https://example.com/logo.png)\n\n[setup](./setup.md)',
+      '![arch](../img/arch%20v2.png) ![logo](https://example.com/logo.png)\n\n[setup](./setup.md)\n\nUpdate src/app.ts',
     language: 'markdown',
   });
   fs.getImageUrl.mockResolvedValue('jc-local-image://image/abc');
@@ -68,6 +68,21 @@ it('opens relative document links in the pane', async () => {
     undefined,
     undefined,
   );
+});
+
+it.each([
+  ['the project root', ['/repo/src/app.ts'], '/repo/src/app.ts'],
+  ['the file folder', ['/repo/docs/src/app.ts'], '/repo/docs/src/app.ts'],
+  ['both', ['/repo/src/app.ts', '/repo/docs/src/app.ts'], '/repo/src/app.ts'],
+])('opens a path in prose that exists in %s', async (_, existing, expected) => {
+  fs.getFileSize.mockImplementation(async (path: string) =>
+    existing.includes(path) ? 1 : null,
+  );
+  const button = [...container.querySelectorAll('button')].find(
+    (element) => element.textContent === 'src/app.ts',
+  )!;
+  await act(async () => button.click());
+  expect(onOpenFile).toHaveBeenCalledWith(expected, undefined, undefined);
 });
 
 it('does not fill the cache other viewers keep forever', () => {

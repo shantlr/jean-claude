@@ -274,6 +274,81 @@ describe('MarkdownContent local file links', () => {
   });
 });
 
+describe('MarkdownContent local images', () => {
+  async function renderImage(content: string, props = {}) {
+    await act(async () => {
+      root.render(
+        <MarkdownContent
+          content={content}
+          localPathRoot="/Users/me/repo"
+          {...props}
+        />,
+      );
+    });
+    return container.querySelector('img')!;
+  }
+
+  it.each([
+    ['![x](/tmp/shot.png)', '/tmp/shot.png'],
+    ['![x]( /tmp/shot.png )', '/tmp/shot.png'],
+    ['![x](file:///tmp/my%20shot.png)', '/tmp/my shot.png'],
+    ['![x](docs/shot.png)', '/Users/me/repo/docs/shot.png'],
+    ['![x](./docs/shot.png)', '/Users/me/repo/docs/shot.png'],
+    ['![x](/tmp/motion.gif)', '/tmp/motion.gif'],
+  ])('loads %s and previews it on click', async (content, path) => {
+    getImageUrl.mockResolvedValue('jc-local-image://image/abc');
+    const image = await renderImage(content);
+
+    expect(getImageUrl).toHaveBeenCalledWith(path);
+    expect(image.getAttribute('src')).toBe('jc-local-image://image/abc');
+    await act(async () => image.click());
+    expect(
+      document.querySelector('[data-testid="image-modal"]')?.textContent,
+    ).toBe('jc-local-image://image/abc');
+  });
+
+  it('loads local paths in footer thumbnails', async () => {
+    getImageUrl.mockResolvedValue('jc-local-image://image/abc');
+    const image = await renderImage('![x](/tmp/shot.png)', {
+      imagePresentation: 'footer-thumbnails',
+    });
+    expect(image.getAttribute('src')).toBe('jc-local-image://image/abc');
+  });
+
+  it.each([undefined, 'footer-thumbnails'])(
+    'never reads local images for content without a local root (%s)',
+    async (imagePresentation) => {
+      await renderImage('![a](/tmp/a.png) ![b](file:///tmp/b.png)', {
+        localPathRoot: undefined,
+        imagePresentation,
+      });
+      expect(getImageUrl).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['file:////host/share/x.png', 'file:///%5C%5Chost/share/x.png'])(
+    'never touches the network path %s',
+    async (src) => {
+      await renderImage(`![x](${src})`);
+      expect(getImageUrl).not.toHaveBeenCalled();
+    },
+  );
+
+  it('leaves web-route images alone', async () => {
+    const image = await renderImage('![x](/images/logo.png)');
+    expect(getImageUrl).not.toHaveBeenCalled();
+    expect(image.getAttribute('src')).toBe('/images/logo.png');
+  });
+
+  it('lets an image inside a link follow the link', async () => {
+    const image = await renderImage(
+      '[![badge](https://example.com/b.png)](https://example.com)',
+    );
+    await act(async () => image.click());
+    expect(document.querySelector('[data-testid="image-modal"]')).toBeNull();
+  });
+});
+
 describe('link path tooltips', () => {
   it('shows the file path and line range when hovering a local link', async () => {
     vi.useFakeTimers();

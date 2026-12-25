@@ -68,6 +68,8 @@ describe('MarkdownContent Blob images', () => {
 
     expect(container?.textContent).toContain('Scrub frames');
     expect(container?.querySelectorAll('img')).toHaveLength(2);
-    expect(container?.querySelectorAll('[role="button"]')).toHaveLength(1);
+    expect(
+      container?.querySelectorAll('[role="button"]:not(img)'),
+    ).toHaveLength(1);
   });
 });

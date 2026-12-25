@@ -68,6 +68,15 @@ describe('restricted claude-code generation toolset', () => {
     expect(options[0].tools).toEqual([]);
   });
 
+  it.each(['low', 'medium', 'high', 'xhigh', 'max'] as const)(
+    'passes the %s effort to the SDK',
+    async (thinkingEffort) => {
+      await generateWith({ thinkingEffort });
+
+      expect(options[0].effort).toBe(thinkingEffort);
+    },
+  );
+
   it('does not constrain the toolset when the caller allows everything', async () => {
     await generateWith({});
 

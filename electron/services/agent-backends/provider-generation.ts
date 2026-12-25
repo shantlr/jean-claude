@@ -186,6 +186,7 @@ async function generateWithClaudeCode({
       ...(thinkingEffort === 'low' ||
       thinkingEffort === 'medium' ||
       thinkingEffort === 'high' ||
+      thinkingEffort === 'xhigh' ||
       thinkingEffort === 'max'
         ? { effort: thinkingEffort }
         : {}),
